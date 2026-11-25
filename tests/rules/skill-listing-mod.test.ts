@@ -11,8 +11,9 @@ type Handler = (...args: any[]) => Promise<any>;
 interface ModModule {
   DEFAULT_CONFIG: Config;
   OTHER_SKILLS_PREFIX: string;
+  PICKED_SKILLS_NOTE: string;
   parseListing(text: string): { preamble: string[]; entries: Array<{ name: string; lines: string[] }> } | null;
-  compactListing(text: string, keep: ReadonlySet<string>): string;
+  compactListing(text: string, keep: ReadonlySet<string>, others?: "named" | "picked"): string;
   keepSet(listed: string[], mode: Mode, config: Config, usage: Usage | null, now: number): Set<string>;
   rewriteListing(text: string, mode: Mode, config: Config, usage: Usage | null, now: number): string;
   parseUsage(text: string): Usage | null;
@@ -72,22 +73,22 @@ describe("parseListing on a real-shaped listing", () => {
 });
 
 describe("rewriteListing", () => {
-  it("golden: jev mode keeps only the general-use skills in full and names the rest on one line", () => {
+  it("golden: jev mode keeps only the general-use skills in full and lists no other skill", () => {
     const config = { ...mod.DEFAULT_CONFIG, general: ["chained-pr", "not-installed"] };
     const out = mod.rewriteListing(listing, "jev", config, null, NOW);
     const chained = listing.split("\n").find((l) => l.startsWith("- chained-pr:"))!;
     expect(out).toBe(
       [
         chained,
-        `${mod.OTHER_SKILLS_PREFIX}brain-okf, brain-style, caveman:caveman-commit, engram:memory, superpowers:brainstorming, vercel:ai-sdk, vercel:nextjs, dataviz, simplify, loop, claude-api, security-review`,
+        mod.PICKED_SKILLS_NOTE,
       ].join("\n")
     );
   });
 
-  it("jev mode drops the brain-* core: with nothing general, every skill is a name", () => {
+  it("jev mode drops the brain-* core and every name: with nothing general, only the note is left", () => {
     const out = mod.rewriteListing(listing, "jev", mod.DEFAULT_CONFIG, usage({ "brain-okf": { count: 50, lastUsed: NOW } }), NOW);
-    expect(mod.parseListing(out)).toBeNull();
-    expect(visibleNames(out)).toEqual([...fixtureNames()].sort());
+    expect(out).toBe(mod.PICKED_SKILLS_NOTE);
+    expect(visibleNames(out)).toEqual([]);
   });
 
   it("stats mode keeps general, brain-*, the top N and the recently used, in listing order", () => {
@@ -108,11 +109,9 @@ describe("rewriteListing", () => {
     expect(mod.rewriteListing(listing, "stats", mod.DEFAULT_CONFIG, null, NOW)).toBe(listing);
   });
 
-  it("every name survives in both modes", () => {
-    const stats = usage({ dataviz: { count: 3, lastUsed: NOW } });
-    for (const mode of ["jev", "stats"] as const) {
-      expect(visibleNames(mod.rewriteListing(listing, mode, mod.DEFAULT_CONFIG, stats, NOW))).toEqual([...fixtureNames()].sort());
-    }
+  it("stats mode, the fallback when Jev cannot pick, keeps every name", () => {
+    const stats = usage({ dataviz: { count: 10, lastUsed: NOW } });
+    expect(visibleNames(mod.rewriteListing(listing, "stats", mod.DEFAULT_CONFIG, stats, NOW))).toEqual([...fixtureNames()].sort());
   });
 
   it("fails open on garbage: text without entries comes back unchanged", () => {
@@ -214,11 +213,10 @@ const BLOCK = "Skills for this task:\nSuggested skill: vercel:nextjs — Next.js
 const answers = (stdout: string) => () => ({ exitCode: 0, stdout, stderr: "" });
 
 describe("the mod's hooks", () => {
-  it("rewrites the main loop's listing to names only when the picker is ready", async () => {
+  it("leaves only the picked-skills note in the main loop's listing when the picker is ready", async () => {
     const { call } = harness(READY);
     const out = await call(LISTING, attachment());
-    expect(mod.parseListing(out.text)).toBeNull();
-    expect(visibleNames(out.text)).toEqual([...fixtureNames()].sort());
+    expect(out.text).toBe(mod.PICKED_SKILLS_NOTE);
   });
 
   it("records the listed descriptions for the picker", async () => {
@@ -242,12 +240,12 @@ describe("the mod's hooks", () => {
     }
   });
 
-  it("names only in a subagent whose spawn carried a skills block, placed before the prompt", async () => {
+  it("lists no other skill in a subagent whose spawn carried a skills block, placed before the prompt", async () => {
     const { call } = harness({ ...READY, cli: answers(BLOCK) });
     const spawned: any[] = [];
     await call("agent.spawn", { tool_use_id: "t1", prompt: "Build the page", description: "Landing" }, async (e) => (spawned.push(e), { model: "m", agentId: "a1" }));
     expect(spawned[0].prompt).toBe(`${BLOCK.trim()}\n\nBuild the page`);
-    expect(mod.parseListing((await call(LISTING, attachment("a1"))).text)).toBeNull();
+    expect((await call(LISTING, attachment("a1"))).text).toBe(mod.PICKED_SKILLS_NOTE);
   });
 
   it("waits for a spawn still resolving its id before deciding", async () => {

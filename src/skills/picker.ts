@@ -215,7 +215,7 @@ export function pickedSkills(
   return cleared.slice(0, ceiling).map((s) => s.skill);
 }
 
-/** One line per skill, with the whole description: under a names-only listing the model has no other copy of it. */
+/** One line per skill, with the whole description: under a trimmed listing the model has no other copy of it. */
 export const skillLine = (skill: Described): string =>
   `Suggested skill: ${skill.name} — ${skill.description.replace(/\s*\n\s*/g, " ").trim()}`;
 

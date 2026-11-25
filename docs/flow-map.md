@@ -31,7 +31,7 @@ flowchart TD
   end
 
   subgraph MODS["Mods rewrite what the model reads"]
-    M1["skill-listing<br/>skills by name only; picked skills in full"]
+    M1["skill-listing<br/>only picked skills, in full"]
     M2["context-gate (prompt.attachment)<br/>suggest --context --stdin<br/>drops injected text the prompt does not need"]
   end
 
@@ -117,7 +117,7 @@ All four are written to `~/.project-brain/claude-plugins/` and registered in `~/
 | Piece | What it does | Where it lives | Unit | Turn it off | Default |
 |---|---|---|---|---|---|
 | Activity pane | Right pane: todos, commands, uncommitted changes with diffs, subagents, CI runs (`gh`), blocked items, Filtros savings; `/activity` reopens it. Sets `tui` to `fullscreen` | `project-brain-activity` mod; `templates/claude-tui/activity-pane/` | `tui:activity-pane` | Untick (restores your previous `tui` from `previous-tui.json`) | on |
-| Compact skill listing | Lists skills by name only; general-use skills keep their description. With Jev, the suggest hook brings picked skills in full; without it, the 15 most used keep theirs | `project-brain-skill-listing` mod; `~/.project-brain/skills.json`, `skill-usage.json` | `tui:skill-listing` | Untick; `BRAIN_SKILL_PICKER=0` falls back to usage mode | off |
+| Compact skill listing | With Jev, lists only general-use skills and the suggest hook brings picked skills in full; without it, or after three failed picks, every name stays and the 15 most used keep their description | `project-brain-skill-listing` mod; `~/.project-brain/skills.json`, `skill-usage.json` | `tui:skill-listing` | Untick; `BRAIN_SKILL_PICKER=0` falls back to usage mode | off |
 | Context gate | Before injected hook text reaches the model, Jev scores each piece against the prompt; under 0.5 is dropped and logged. engram, project-brain and `contextAllow` signatures are never filtered | `project-brain-context-gate` mod; log in `~/.project-brain/context-gate-log.json` | `tui:context-gate` | Untick; `BRAIN_CONTEXT_GATE=0`; `"contextGate": false` in `skills.json` | off |
 | File preview | Path and `open` controls under Read, Edit and Write rows and replies that name project files: preview in a float of the project's running Neovim (else a Supacode tab, else a pane) from bytes the mod read once and scanned, open in the editor. Project files only; secret-like names and key- or token-like content refused; with the activity pane, only on the tool rows it leaves visible | `project-brain-file-preview` mod; `PB_EDITOR`, `PB_NVIM_SERVER`, `PB_PREVIEW_ROOTS`, `PB_PREVIEW_IMAGES` | `tui:file-preview` | Untick | off |
 | Readable replies | Marked block in `~/.claude/CLAUDE.md`: result first, evidence last | `~/.claude/CLAUDE.md` | `tui:readable-replies` | Untick (deletes only the block) | on |
@@ -134,7 +134,7 @@ All four are written to `~/.project-brain/claude-plugins/` and registered in `~/
 
 | Piece | What it does | Where it lives | Unit | Turn it off | Default |
 |---|---|---|---|---|---|
-| Subagent skill picks | On every Agent spawn, `suggest --agent --stdin` picks skills for the task and prepends them to the subagent prompt; that subagent then gets a names-only listing | skill-listing mod (`agent.spawn`) | `tui:skill-listing` | Untick; `BRAIN_SKILL_PICKER=0` | off |
+| Subagent skill picks | On every Agent spawn, `suggest --agent --stdin` picks skills for the task and prepends them to the subagent prompt; that subagent then gets a listing without the other skills | skill-listing mod (`agent.spawn`) | `tui:skill-listing` | Untick; `BRAIN_SKILL_PICKER=0` | off |
 | Strict routing guard | Blocks a spawn that names no model | `project-brain routing-guard` PreToolUse hook | `hooks:routing` with `--routing-hook-strict` | Run setup without the flag | off |
 | Coding rules guard | First code edit by any agent (session or subagent) injects the `brain-style` skill | `project-brain style-guard` PreToolUse hook | `hooks:style-guard` | Untick | on |
 | Subagent report contract | Asks every delegation for a verdict-first report: Verdict (PASS, BLOCKERS, PARTIAL, DONE), Changes, Tests (counts), Risks, Needs a decision; about 400 words, full detail in a file whose path goes in the report. The text is in the `brain-model-routing` skill (routing content version 6) and the SessionStart reminder. The opt-in hook appends it to each `Task` or `Agent` prompt through `updatedInput`, unless the prompt already carries it or sets its own output format | `src/rules/report-contract.ts`; `project-brain report-contract` PreToolUse hook (matcher `Task\|Agent`, `src/hooks/report-contract.ts`) in `~/.claude/settings.json` | `hooks:report-contract` (hook); the skill and reminder text ride `guidance:model-routing` and `hooks:routing` | Untick `hooks:report-contract` | hook off; skill and reminder on |

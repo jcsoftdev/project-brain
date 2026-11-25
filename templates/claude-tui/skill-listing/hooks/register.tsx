@@ -13,6 +13,10 @@ export const DEFAULT_CONFIG: SkillsConfig = { picker: true, general: [], keepTop
 
 export const OTHER_SKILLS_PREFIX = '- Other skills (name only; invoke by name when one fits the request): '
 
+export const PICKED_SKILLS_NOTE = '- Other skills are not listed: the ones a request needs arrive with it, in full.'
+
+export type OthersShown = 'named' | 'picked'
+
 /**
  * `- name: description`, `- name (alias): description` or `- name`. Names carry no spaces, so the
  * first `: ` ends the name even in `plugin:skill`.
@@ -34,9 +38,10 @@ export function parseListing(text: string): Listing | null {
 
 /**
  * Full lines for the skills in `keep`, in their original order, then every other name on one
- * trailing line. Every name survives; the text comes back unchanged when nothing would be cut.
+ * trailing line, or with `picked` one note instead of the names. The text comes back unchanged
+ * when nothing would be cut.
  */
-export function compactListing(text: string, keep: ReadonlySet<string>): string {
+export function compactListing(text: string, keep: ReadonlySet<string>, others: OthersShown = 'named'): string {
   const listing = parseListing(text)
   if (listing === null) return text
   const kept = listing.entries.filter(entry => keep.has(entry.name))
@@ -50,7 +55,7 @@ export function compactListing(text: string, keep: ReadonlySet<string>): string 
   return [
     ...listing.preamble,
     ...kept.flatMap(entry => trailing(entry.lines)),
-    `${OTHER_SKILLS_PREFIX}${named.join(', ')}`,
+    others === 'picked' ? PICKED_SKILLS_NOTE : `${OTHER_SKILLS_PREFIX}${named.join(', ')}`,
   ].join('\n')
 }
 
@@ -157,7 +162,8 @@ export function rewriteListing(text: string, mode: ListingMode, config: SkillsCo
   if (mode === 'stats' && usage === null) return text
   const listing = parseListing(text)
   if (listing === null) return text
-  return compactListing(text, keepSet(listing.entries.map(entry => entry.name), mode, config, usage, now))
+  const keep = keepSet(listing.entries.map(entry => entry.name), mode, config, usage, now)
+  return compactListing(text, keep, mode === 'jev' ? 'picked' : 'named')
 }
 
 const ENTRY_HEAD = /^- \S+?(?: \(\S+\))?(?:: |$)/

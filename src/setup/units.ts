@@ -2145,8 +2145,9 @@ function skillListingUnit(): SetupUnit {
     group: "Claude TUI",
     label: "Compact skill listing",
     description:
-      "installs the project-brain-skill-listing mod, which lists skills by name only in each session's skill listing (all names stay): " +
-      "with a Jev token the suggest hook brings each prompt's skills in full; without one, the brain-* skills and those you used most in 30 days keep their description. " +
+      "installs the project-brain-skill-listing mod, which trims each session's skill listing: " +
+      "with a Jev token it lists no skill but your general-use ones and the suggest hook brings each prompt's skills in full; " +
+      "without one, or after three failed picks, every name stays and the brain-* skills and those you used most in 30 days keep their description. " +
       "Asks for your general-use skills, which always keep it (~/.project-brain/skills.json); untick to remove the mod",
     // Unchecked, unlike its siblings: it changes what the model knows about every skill, trading
     // descriptions for tokens, and a skill reduced to its name is easier to overlook. That trade is
