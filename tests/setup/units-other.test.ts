@@ -83,20 +83,25 @@ describe("Jev reranker unit", () => {
     const u = otherUnits().find((x) => x.id === "config:reranker")!;
     const ctx = await context();
     ctx.rerankerToken = "sk-explicit-token";
+    const prev = process.env.TYPESAFE_API_KEY;
+    delete process.env.TYPESAFE_API_KEY;
+    try {
+      expect(await u.inspect(ctx)).toBe("absent");
+      await u.apply(ctx);
+      expect(await u.inspect(ctx)).toBe("current");
 
-    expect(await u.inspect(ctx)).toBe("absent");
-    await u.apply(ctx);
-    expect(await u.inspect(ctx)).toBe("current");
+      const { rerankerTokenPath } = await import("../../src/rerank/token.js");
+      expect(JSON.parse(await Bun.file(rerankerTokenPath(ctx.dataDir)).text())).toEqual({
+        token: "sk-explicit-token",
+      });
 
-    const { rerankerTokenPath } = await import("../../src/rerank/token.js");
-    expect(JSON.parse(await Bun.file(rerankerTokenPath(ctx.dataDir)).text())).toEqual({
-      token: "sk-explicit-token",
-    });
-
-    await u.remove(ctx);
-    expect(await u.inspect(ctx)).toBe("absent");
-
-    await rm(ctx.dataDir, { recursive: true, force: true });
+      await u.remove(ctx);
+      expect(await u.inspect(ctx)).toBe("absent");
+    } finally {
+      if (prev === undefined) delete process.env.TYPESAFE_API_KEY;
+      else process.env.TYPESAFE_API_KEY = prev;
+      await rm(ctx.dataDir, { recursive: true, force: true });
+    }
   });
 
   it("falls back to TYPESAFE_API_KEY when no explicit token was passed", async () => {

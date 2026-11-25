@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Api, Row, Span, Tone } from './register'
-import { ICONS, agentUsage, clean, fit, shortName, span, usageRight } from './register'
+import { ICONS, clean, fit, shortName, span, usageRight } from './register'
 import type { AgentUsage } from '../types'
 import { notify } from './feat-notify'
 
@@ -58,6 +58,7 @@ const OUTPUT_PATH = /^\/(?:[^\0/]+\/)+tasks\/[A-Za-z0-9_-]{4,64}\.output$/
 const NOTICE_DOORS = new Set(['prompt', 'delivery', 'attachment', 'queue', 'hook-context', 'notice'])
 
 const tasksAtom = atom({ plugin: 'project-brain-activity', key: 'runningTasks' } as const, [] as RunningTask[], { shape: 'running-tasks-1' })
+const agentUsage = atom({ plugin: 'project-brain-activity', key: 'agentUsage' } as const, {} as Record<string, AgentUsage>, { shape: 'agent-usage-1' })
 const tickAtom = atom({ plugin: 'project-brain-activity', key: 'runningTick' } as const, 0, { shape: 'running-tick-1' })
 
 // A reload drops these; session.start restarts the timer when work is still running.

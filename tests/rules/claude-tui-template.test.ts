@@ -54,6 +54,25 @@ for (const { dir, name, files } of MODS) {
   });
 }
 
+const STATE_CALL = /\b(?:read|update)\(\$(?:\s+as\s+\w+)?,\s*(\w+)/g;
+const LOCAL_ATOM = /^(?:export\s+)?const\s+(\w+)\s*=\s*atom\(/gm;
+
+const namesMatching = (text: string, pattern: RegExp): Set<string> =>
+  new Set([...text.matchAll(pattern)].map((match) => match[1]!));
+
+describe("mod state reads pass Claude Code's module scan", () => {
+  for (const { dir, files } of MODS) {
+    it(`${dir}: every atom passed to read or update is declared in the same file`, () => {
+      for (const [rel, text] of Object.entries(files)) {
+        if (!/\.tsx?$/.test(rel) || rel.endsWith(".d.ts")) continue;
+        const local = namesMatching(text, LOCAL_ATOM);
+        const foreign = [...namesMatching(text, STATE_CALL)].filter((name) => !local.has(name));
+        expect(foreign, `${rel} reads atoms declared elsewhere`).toEqual([]);
+      }
+    });
+  }
+});
+
 describe("activity-pane names", () => {
   it("names its state key and its command consistently", () => {
     expect(ACTIVITY_PANE_FILES["types/index.d.ts"]).toContain(`'${ACTIVITY_PLUGIN_NAME}': {`);
