@@ -327,16 +327,32 @@ export const failureKind = (tool: string, input: Record<string, unknown>, output
 
 export const withSummary = (head: string, summary: string): string => (summary === '' ? head : `${head}: ${summary}`)
 
-const FAILURE_STYLE: Record<FailureKind, { dimColor?: true; color?: 'error' }> = {
-  probe: { dimColor: true },
-  error: { color: 'error' },
+const LEADING_CD = /^\s*cd\s+(?:'[^']*'|"[^"]*"|\S+)\s*(?:&&|;)\s*/
+
+export const shownCommand = (command: string): string => {
+  let shown = command
+  while (LEADING_CD.test(shown)) shown = shown.replace(LEADING_CD, '')
+  return shown.trim() === '' ? command.trim() : shown.trim()
 }
 
-export const failureLine = (tool: string, input: Record<string, unknown>, output?: unknown) => {
-  const kind = failureKind(tool, input, output)
-  const head = kind === 'probe' ? `${ICONS.question} ${tool} respondió «no»` : `${ICONS.error} ${tool} falló`
-  return { kind, text: withSummary(head, summarize(input)), style: FAILURE_STYLE[kind] }
-}
+export const shownOutput = (output: string): string => output.replace(/<\/?tool_use_error>/g, '').trim()
+
+export type StepTally = { ok: number; no: number; failed: number }
+
+export const tallyStep = (items: readonly ToolEntry[]): StepTally =>
+  items.reduce<StepTally>(
+    (tally, entry) => {
+      if (entry.status === 'ok' || entry.status === 'running') return { ...tally, ok: tally.ok + 1 }
+      if (entry.status === 'error' && failureKind(entry.tool, { command: entry.command, file_path: entry.file }, entry.output) === 'probe') return { ...tally, no: tally.no + 1 }
+      return { ...tally, failed: tally.failed + 1 }
+    },
+    { ok: 0, no: 0, failed: 0 },
+  )
+
+export const tallyText = (tally: StepTally): string =>
+  tally.failed === 0 && tally.no === 0
+    ? ''
+    : [`${tally.ok} ${ICONS.ok}`, tally.no > 0 ? `${tally.no} «no»` : '', tally.failed > 0 ? `${tally.failed} ${ICONS.error}` : ''].filter(Boolean).join(' · ')
 
 const lastLines = (raw: string | undefined, count: number): string =>
   clean(raw ?? '')
@@ -487,7 +503,7 @@ export const commitDirOf = (command: string): string | undefined => {
 
 export const exitCodeOf = (output: string | undefined, isError: boolean): number | undefined => {
   if (!isError) return 0
-  const stated = /^\s*Exit code:?\s*(\d+)/i.exec(output ?? '')?.[1]
+  const stated = /^\s*(?:<tool_use_error>)?\s*Exit code:?\s*(\d+)/i.exec(output ?? '')?.[1]
   return stated === undefined ? undefined : Number(stated)
 }
 
@@ -1045,7 +1061,8 @@ const describeValidate = (group: ToolEntry[], running: boolean) => {
 
 const describeCommand = (group: ToolEntry[], running: boolean) => {
   const commands = group.map(one => one.command ?? '')
-  const detail = commands.length === 1 ? (commands[0] ?? '') : `${commands.length} comandos: ${distinct(commands.map(command => command.split(' ')[0])).join(' · ')}`
+  const shown = commands.map(shownCommand)
+  const detail = shown.length === 1 ? (shown[0] ?? '') : `${shown.length} comandos: ${distinct(shown.map(command => command.split(' ')[0])).join(' · ')}`
   return { title: running ? 'Ejecutando comandos' : 'Ejecutó comandos', detail }
 }
 
@@ -1456,31 +1473,38 @@ export const buildPane = (snap: Snapshot, width: number, paneRows?: number): Pan
   }
 
   const itemRows = (entry: ToolEntry, keyPrefix: string): Row[] => {
-    if (entry.command !== undefined) return commandRows(entry, keyPrefix).map(row => ({ ...row, cells: row.cells.map(cell => ({ ...cell, spans: [span('    '), ...cell.spans] })) }))
-    const look = STATUS_LOOK[entry.status]
-    const what = entry.file ?? entry.summary
-    const failure = entry.status === 'error' ? failureLine(entry.tool, { file_path: entry.file }, entry.output) : undefined
-    const call = failure === undefined
-      ? [span(`    ${look.icon} `, { color: look.color }), span(fit(withSummary(entry.tool, what), width - 14))]
-      : [span(`    ${fit(failure.text, width - 10)}`, failure.kind === 'probe' ? { dim: true } : { color: 'error' })]
-    const rows: Row[] = [
+    const kind = entry.status === 'error' ? failureKind(entry.tool, { command: entry.command, file_path: entry.file }, entry.output) : undefined
+    const look: Look = kind === 'probe' ? { icon: ICONS.question, color: 'subtle' } : STATUS_LOOK[entry.status]
+    const what = entry.command !== undefined ? shownCommand(entry.command) : withSummary(entry.tool, entry.file === undefined ? entry.summary : clean(entry.file))
+    const exit = entry.command !== undefined && entry.status === 'error' && entry.exitCode !== undefined ? `exit ${entry.exitCode} · ` : ''
+    const right = `${exit}${entry.status === 'running' ? '…' : seconds(entry.durationMs)}`
+    const output = shownOutput(entry.output)
+    const outputKey = `${keyPrefix}-output`
+    const open = output !== '' && isOpen(outputKey, kind === 'error' || entry.status === 'denied')
+    const toggle: Partial<Cell> = output === '' ? {} : { action: { kind: 'toggle', key: outputKey }, label: open ? 'Ocultar salida' : 'Ver salida', key: `btn-${outputKey}` }
+    const textStyle: Omit<Span, 'text'> = kind === 'probe' ? { dim: true } : kind === 'error' ? { color: 'error' } : {}
+    return [
       {
         key: `${keyPrefix}-call`,
-        cells: [{ spans: call }],
-        right: [span(entry.status === 'running' ? '…' : seconds(entry.durationMs), { dim: true })],
+        cells: [{ spans: [span(`    ${look.icon} `, { color: look.color }), span(fit(what, width - right.length - 10), textStyle)], ...toggle }],
+        right: [span(right, { dim: true })],
       },
+      ...(open ? output.split('\n').map((out, index) => line(`${keyPrefix}-out-${index}`, `        ${out}`, { dim: true })) : []),
     ]
-    if (entry.output === '') return rows
-    const outputOpen = isOpen(`${keyPrefix}-output`, entry.status === 'error' || entry.status === 'denied')
-    rows.push(toggleRow(`${keyPrefix}-output`, outputOpen ? 'Ocultar resultado' : 'Ver resultado', outputOpen, '      '))
-    if (outputOpen) entry.output.split('\n').forEach((out, index) => rows.push(line(`${keyPrefix}-out-${index}`, `        ${out}`, { dim: true })))
-    return rows
+  }
+
+  const stepLook = (step: Step, tally: StepTally): Look => {
+    if (step.status === 'running') return STATUS_LOOK.running
+    if (tally.failed === 0) return tally.ok === 0 && tally.no > 0 ? { icon: ICONS.question, color: 'subtle' } : STATUS_LOOK.ok
+    return tally.ok + tally.no === 0 ? STATUS_LOOK.error : { icon: ICONS.error, color: 'warning' }
   }
 
   const stepRows = (steps: Step[]): Row[] =>
     steps.flatMap(step => {
-      const look = STATUS_LOOK[step.status]
-      const right = step.status === 'running' ? '…' : seconds(step.durationMs)
+      const tally = tallyStep(step.items)
+      const look = stepLook(step, tally)
+      const counts = tallyText(tally)
+      const right = `${counts === '' ? '' : `${counts}   `}${step.status === 'running' ? '…' : seconds(step.durationMs)}`
       const key = `step-${step.key}`
       const open = isOpen(key, false)
       const title = `${open ? '▾' : '▸'} ${KIND_ICONS[step.kind]} ${step.title}`
@@ -1490,7 +1514,7 @@ export const buildPane = (snap: Snapshot, width: number, paneRows?: number): Pan
           cells: [{ spans: [span(`${look.icon} `, { color: look.color }), span(fit(title, width - right.length - 6))], action: { kind: 'toggle', key }, label: open ? 'Ocultar detalle' : 'Ver detalle', key: `btn-${key}` }],
           right: [span(right, { dim: true })],
         },
-        ...(step.detail === '' ? [] : [line(`detail-${step.key}`, `    ${step.detail}`, { dim: true })]),
+        ...(step.detail === '' || open ? [] : [line(`detail-${step.key}`, `    ${step.detail}`, { dim: true })]),
         ...(open ? step.items.flatMap(entry => itemRows(entry, `${key}-${entry.id}`)) : []),
       ]
     })
