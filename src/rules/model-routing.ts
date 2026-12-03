@@ -104,7 +104,7 @@ export async function getModelRoutingPointer(registrar: AIToolRegistrar): Promis
 <!-- model-routing-version: ${ROUTING_CONTENT_VERSION} -->
 
 Before any Agent/Task call, load the \`${ROUTING_SKILL_NAME}\` skill and pick the sub-agent's tier from it.${label}
-Override in \`${ROUTING_CONFIG_PATH}\`.`;
+Optional overrides live in \`${ROUTING_CONFIG_PATH}\` and are already applied to the skill; do not read the file before delegating.`;
 }
 
 /**
