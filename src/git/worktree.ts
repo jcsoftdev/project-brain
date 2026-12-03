@@ -80,6 +80,39 @@ export function detectGitContext(cwd: string): GitContext {
   return { project, worktree, isMain, root: top, mainRoot: isMain ? top : fallbackDir };
 }
 
+export interface Checkout {
+  root: string;
+  head: string | null;
+}
+
+export function listCheckouts(cwd: string): Checkout[] {
+  const out = git(["worktree", "list", "--porcelain"], cwd);
+  if (!out) return [];
+  return out.split("\n\n").flatMap((block) => {
+    const lines = block.split("\n");
+    const root = lines.find((line) => line.startsWith("worktree "))?.slice("worktree ".length);
+    if (!root || lines.includes("bare") || lines.some((line) => line.startsWith("prunable"))) return [];
+    const head = lines.find((line) => line.startsWith("HEAD "))?.slice("HEAD ".length) ?? null;
+    return [{ root, head }];
+  });
+}
+
+export interface SeedSource {
+  root: string;
+  project: string;
+  distance: number | null;
+}
+
+export function orderSeedSources(sources: SeedSource[], mainRoot: string): SeedSource[] {
+  const rank = (source: SeedSource) => source.distance ?? Number.POSITIVE_INFINITY;
+  return [...sources].sort((a, b) => rank(a) - rank(b) || Number(b.root === mainRoot) - Number(a.root === mainRoot));
+}
+
+export function commitDistance(cwd: string, from: string, to: string): number | null {
+  const count = git(["rev-list", "--count", `${from}...${to}`], cwd);
+  return count === null ? null : Number(count);
+}
+
 /** Ids of every live worktree of the repo at `cwd`: "main" plus each directory basename. */
 export function listLiveWorktrees(cwd: string): string[] {
   const out = git(["worktree", "list", "--porcelain"], cwd);

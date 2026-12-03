@@ -1,10 +1,10 @@
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { DEFAULT_BUNDLE_DIRNAME } from "../okf/init.js";
 import { detectStack } from "../indexer/stack.js";
 import { deriveProjectId, scopedProjectId } from "../indexer/project-id.js";
-import { detectGitContext } from "../git/worktree.js";
+import { commitDistance, detectGitContext, listCheckouts, orderSeedSources, type SeedSource } from "../git/worktree.js";
 import { installGitHook } from "../hooks/git.js";
 import { upsertContextHook } from "../hooks/claude-settings.js";
 import { writeProjectRules } from "../rules/project.js";
@@ -81,6 +81,34 @@ export async function baseProjectId(mainRoot: string): Promise<string> {
     // not initialized: fall back to the derived id
   }
   return deriveProjectId(mainRoot);
+}
+
+const FULL_INDEX_WARNINGS = {
+  "no-base-index": (mainRoot: string) =>
+    `No indexed checkout of this repository to start from, so every file gets embedded (this can take several minutes). Run \`project-brain init\` in ${mainRoot} once and new worktrees will start from its index.`,
+  "embedding-mismatch": () =>
+    "The indexed checkouts of this repository use another embedding model, so every file gets embedded (this can take several minutes).",
+} as const;
+
+export async function seedSources(root: string, mainRoot: string): Promise<SeedSource[]> {
+  const self = safeRealpath(root);
+  const others = listCheckouts(root).filter((checkout) => safeRealpath(checkout.root) !== self);
+  const sources = await Promise.all(
+    others.map(async (checkout) => ({
+      root: checkout.root,
+      project: await baseProjectId(checkout.root),
+      distance: checkout.head ? commitDistance(root, checkout.head, "HEAD") : null,
+    })),
+  );
+  return orderSeedSources(sources, mainRoot);
+}
+
+function safeRealpath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 export async function runInit(options: InitOptions = {}): Promise<InitResult> {
@@ -226,22 +254,20 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
         embeddings = await createEmbeddingClient(process.env.BRAIN_EMBED_MODEL || undefined, { host: OLLAMA_HOST, autoPull: true });
       }
 
-      // A linked worktree starts from its base checkout's index rather than from
-      // nothing, which turns the first pass into the incremental branch below:
-      // seeding writes the manifest, so `alreadyIndexed` becomes true and sync
-      // re-hashes instead of re-embedding. Failure here is silent on purpose —
-      // the only consequence is the full index this would have avoided.
+      // A linked worktree starts from the index of another checkout of the same
+      // repository rather than from nothing, which turns the first pass into the
+      // incremental branch below: seeding writes the manifest, so `alreadyIndexed`
+      // becomes true and sync re-hashes instead of re-embedding. A failed seed only
+      // costs the full index it would have avoided, so it warns and never aborts.
       if (!gitContext.isMain && !options.indexDeps) {
         try {
-          const { seedWorktreeIndex } = await import("../store/worktree-seed.js");
+          const { seedFromCheckouts } = await import("../store/worktree-seed.js");
           const { DB_PATH } = await import("../constants.js");
-          const { deriveProjectId } = await import("../indexer/project-id.js");
 
-          const outcome = await seedWorktreeIndex({
+          const outcome = await seedFromCheckouts({
             dbPath: options.dbPath ?? DB_PATH,
-            baseRoot: gitContext.mainRoot,
+            sources: await seedSources(root, gitContext.mainRoot),
             worktreeRoot: root,
-            baseProject: await baseProjectId(gitContext.mainRoot),
             worktreeProject: projectId,
             isMain: false,
             target: { model: embeddings.model, dim: embeddings.dim },
@@ -249,6 +275,8 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
           });
           if (outcome.seeded) {
             console.log(`Seeded this worktree's index from ${outcome.from} — syncing the difference.`);
+          } else if (outcome.reason in FULL_INDEX_WARNINGS) {
+            console.log(FULL_INDEX_WARNINGS[outcome.reason as keyof typeof FULL_INDEX_WARNINGS](gitContext.mainRoot));
           }
         } catch {
           // Non-fatal: fall through to a normal index.
