@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, beforeEach } from "bun:test";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -181,7 +181,13 @@ describe("upsertJevEnvHooks / removeJevEnvHooks", () => {
 
 describe("config:reranker unit with the export hook", () => {
   const dirs: string[] = [];
+  const shellToken = process.env.TYPESAFE_API_KEY;
+  beforeEach(() => {
+    delete process.env.TYPESAFE_API_KEY;
+  });
   afterEach(async () => {
+    if (shellToken === undefined) delete process.env.TYPESAFE_API_KEY;
+    else process.env.TYPESAFE_API_KEY = shellToken;
     for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
   });
 
