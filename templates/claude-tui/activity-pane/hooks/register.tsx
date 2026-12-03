@@ -140,6 +140,7 @@ const agents = atom({ plugin: 'project-brain-activity', key: 'agents' } as const
 const pickedAgent = atom({ plugin: 'project-brain-activity', key: 'pickedAgent' } as const, '', { shape: 'picked-1' })
 const working = atom({ plugin: 'project-brain-activity', key: 'working' } as const, false, { shape: 'working-1' })
 const scroll = atom({ plugin: 'project-brain-activity', key: 'scroll' } as const, { offset: 0, follow: false } as PaneScroll, { shape: 'scroll-1' })
+const dockScroll = atom({ plugin: 'project-brain-activity', key: 'dock-scroll' } as const, { offset: 0, follow: false } as PaneScroll, { shape: 'scroll-1' })
 const commits = atom({ plugin: 'project-brain-activity', key: 'commits' } as const, [] as CommitRecord[], { shape: 'commits-1' })
 const scopes = atom({ plugin: 'project-brain-activity', key: 'scopes' } as const, {} as Record<string, CambiosScope>, { shape: 'scopes-1' })
 const branch = atom({ plugin: 'project-brain-activity', key: 'branch' } as const, { isLoaded: false, files: [], commits: [] } as BranchView, { shape: 'branch-1' })
@@ -1149,14 +1150,15 @@ const LABEL_ROOM = 12
 
 /**
  * The usage text that goes before a row's right-hand `base` (its duration) in `width` columns, gap included:
- * `412k tok · ~$1.84   `, then without the price, then nothing, as the room for a readable label runs out.
+ * `112k nuevos + 300k caché · ~$1.84 est.   `, then the plain total with the price, then the total alone, then nothing, as the room for a readable label runs out.
  */
 export const usageRight = (usage: AgentUsage | undefined, base: string, width: number): string => {
   if (usage === undefined) return ''
   const total = totalTokens(usage)
   if (total <= 0) return ''
   const tokens = `${compact(total)} tok`
-  const choices = usage.usd === null ? [tokens] : [`${tokens} · ${estimatedUsd(usage.usd)}`, tokens]
+  const split = `${compact(total - usage.cacheRead)} nuevos + ${compact(usage.cacheRead)} caché`
+  const choices = usage.usd === null ? [split, tokens] : [`${split} · ${estimatedUsd(usage.usd)} est.`, `${tokens} · ${estimatedUsd(usage.usd)}`, tokens]
   return choices.map(text => `${text}${USAGE_GAP}`).find(text => text.length + base.length + LABEL_ROOM + 8 <= width) ?? ''
 }
 
@@ -1254,6 +1256,7 @@ export type Snapshot = {
   scopeByAgent: Record<string, CambiosScope>
   branchView: BranchView
   view: PaneScroll
+  dockView: PaneScroll
   historyView: HistoryView
   historyFiles: Record<string, HistoryFiles>
   agentsPart: AgentsPart
@@ -1265,7 +1268,7 @@ export type Snapshot = {
   savings: SavingsPart
 }
 
-export type PaneModel = { header: Row[]; body: Row[]; footer: Row[]; scope: string; cambios: CambiosScope; tab: Tab }
+export type PaneModel = { header: Row[]; body: Row[]; dock: Row[]; footer: Row[]; scope: string; cambios: CambiosScope; tab: Tab }
 
 export type Look = { icon: string; color: Tone }
 
@@ -1353,7 +1356,13 @@ export const agentStrip = (pinned: Cell, chips: Cell[], selected: number, ids: s
   ]
 }
 
-export const buildPane = (snap: Snapshot, width: number): PaneModel => {
+export const OPEN_SECTION_SHARE = 0.45
+export const DOCK_SHARE = 0.4
+
+export const isOpenByDefault = (rows: number, paneRows: number | undefined): boolean =>
+  paneRows === undefined || rows <= Math.floor(paneRows * OPEN_SECTION_SHARE)
+
+export const buildPane = (snap: Snapshot, width: number, paneRows?: number): PaneModel => {
   const { list, flipped, opened, patches, records } = snap
   const accent = snap.accent
   const scope = defaultAgent(records, snap.picked)
@@ -1634,20 +1643,23 @@ export const buildPane = (snap: Snapshot, width: number): PaneModel => {
   const summaryRows = (): Row[] => {
     const steps = groupSteps(scoped)
     const ctx = { width, accent, isOpen }
-    const live = scope === MAIN ? [...rowsProgress(snap.progress, ctx), ...rowsRunning(snap.running, ctx), ...rowsBlocked(snap.blocked, ctx)] : rowsRunning(snap.running, ctx)
-    const lead = live.length > 0 ? [...live, blank('gap-live')] : []
     const contextRows = scope === MAIN ? [...rowsContext(snap.contextPart, ctx), ...rowsSavings(snap.savings, ctx)] : []
     const tail = contextRows.length > 0 ? [blank('gap-context'), ...contextRows] : []
-    if (steps.length === 0) return [...lead, line('empty', 'Sin actividad todavía.', { dim: true }), ...tail]
+    if (steps.length === 0) return [line('empty', 'Sin actividad todavía.', { dim: true }), ...tail]
     return [
-      ...lead,
       ...stepRows(steps),
       ...tail,
       ...(lastCommand ? [blank('gap-last'), ...section(`last-cmd-${scope}`, 'Último comando', true, () => commandRows(lastCommand, `last-${scope}`))] : []),
-      blank('gap-changes'),
+    ]
+  }
+
+  const summaryDockRows = (): Row[] => {
+    return [
       divider('div-changes'),
-      line('changes-title', `${ICONS.uncommitted} SIN COMMITEAR`, { bold: true }),
-      ...uncommittedRows(),
+      ...(() => {
+        const rows = uncommittedRows()
+        return section(`changes-${scope}`, `${ICONS.uncommitted} SIN COMMITEAR · ${scopedFiles.length}`, isOpenByDefault(rows.length, paneRows), () => rows)
+      })(),
       blank('gap-sections'),
       ...section(`decisions-${scope}`, `${ICONS.decision} Decisiones técnicas · ${decisions.length}`, false, () =>
         decisions.length === 0
@@ -1738,13 +1750,18 @@ export const buildPane = (snap: Snapshot, width: number): PaneModel => {
     })
   }
   header.push(divider('div-head'))
+  if (current === 'summary') {
+    const ctx = { width, accent, isOpen }
+    const live = scope === MAIN ? [...rowsProgress(snap.progress, ctx), ...rowsRunning(snap.running, ctx), ...rowsBlocked(snap.blocked, ctx)] : rowsRunning(snap.running, ctx)
+    if (live.length > 0) header.push(...live, divider('div-live'))
+  }
 
   const wall = wallTime(scoped.filter(one => one.durationMs !== undefined))
   const footer: Row[] = [
     divider('div-foot'),
     line(
       'footer',
-      `${ICONS.files} ${scopedFiles.length} archivos · ${ICONS.command} ${commands.length} comandos · ${ICONS.time} ${seconds(wall) || '0.0 s'} · ${ICONS.cost} ${dollars(snap.usd)} sesión`,
+      `${ICONS.files} ${scopedFiles.length} archivos · ${ICONS.command} ${commands.length} comandos · ${ICONS.time} ${seconds(wall) || '0.0 s'} · ${ICONS.cost} ${dollars(snap.usd)} est. sesión`,
       { dim: true },
     ),
     contextRow('footer-context', ''),
@@ -1752,7 +1769,8 @@ export const buildPane = (snap: Snapshot, width: number): PaneModel => {
   const extra = [...footerProgress(snap.progress), ...footerCi(snap.ci), ...footerContext(snap.contextPart), ...footerSavings(snap.savings)]
   if (extra.length > 0) footer.push({ key: 'footer-extra', cells: [{ spans: extra.flatMap((one, index) => (index === 0 ? [one] : [span('  '), one])) }] })
 
-  return { header, body, footer, scope, cambios, tab: current }
+  const dock = current === 'summary' ? summaryDockRows() : []
+  return { header, body, dock, footer, scope, cambios, tab: current }
 }
 
 const spansWidth = (spans: readonly Span[]): number => spans.reduce((total, one) => total + one.text.length, 0)
@@ -1781,40 +1799,60 @@ export const clampRow = (row: Row, width: number): Row => {
   return { ...rest, cells }
 }
 
-export type PaneFrame = { rows: Row[]; isWindowed: boolean; total: number; room: number }
+export type DockFrame = { top: number; room: number; total: number }
+export type PaneFrame = { rows: Row[]; isWindowed: boolean; total: number; room: number; dock: DockFrame }
+
+const NO_DOCK: DockFrame = { top: 0, room: 0, total: 0 }
+
+const withIndicator = (rows: Row[], start: number, shown: number, total: number, room: number): Row[] => {
+  const [first, ...rest] = rows
+  if (!first || total <= room) return rows
+  return [{ ...first, right: [...(first.right ?? []), span(`  ↕ ${start + 1}-${start + shown}/${total}`, { dim: true })] }, ...rest]
+}
 
 /**
- * Fixes the header and footer and windows the body between them. When the
- * frame is too short for even one body row, the tree goes whole and the
- * engine scrolls it.
+ * Fixes the header, the dock and the footer, and windows the body between
+ * them. The dock holds at most DOCK_SHARE of the rows and scrolls on its own.
+ * When the frame is too short for even one body row, the tree goes whole and
+ * the engine scrolls it.
  */
-export const paneFrame = (model: PaneModel, bodyRows: number, view: PaneScroll, isDock: boolean): PaneFrame => {
+export const paneFrame = (model: PaneModel, bodyRows: number, view: PaneScroll, dockView: PaneScroll): PaneFrame => {
   const total = model.body.length
-  const footer = bodyRows >= model.header.length + model.footer.length + 1 ? model.footer : []
-  const room = bodyRows - model.header.length - footer.length
-  if (room < 1) return { rows: [...model.header, ...model.body, ...model.footer], isWindowed: false, total, room: 0 }
+  const dockRoom = Math.min(model.dock.length, Math.floor(bodyRows * DOCK_SHARE))
+  const footer = bodyRows >= model.header.length + dockRoom + model.footer.length + 1 ? model.footer : []
+  const room = bodyRows - model.header.length - dockRoom - footer.length
+  if (room < 1) return { rows: [...model.header, ...model.body, ...model.dock, ...model.footer], isWindowed: false, total, room: 0, dock: NO_DOCK }
   const start = windowStart(view, total, room)
   const visible = model.body.slice(start, start + room)
-  const [title, ...rest] = model.header
-  const indicator = total > room ? [span(`  ↕ ${start + 1}-${start + visible.length}/${total}`, { dim: true })] : []
-  const header = title ? [{ ...title, right: [...(title.right ?? []), ...indicator] }, ...rest] : rest
-  const padding = isDock ? Array.from({ length: room - visible.length }, (_, index): Row => ({ key: `pad-${index}`, cells: [{ spans: [span(' ')] }] })) : []
-  return { rows: [...header, ...visible, ...padding, ...footer], isWindowed: true, total, room }
+  const header = withIndicator(model.header, start, visible.length, total, room)
+  const padding = Array.from({ length: room - visible.length }, (_, index): Row => ({ key: `pad-${index}`, cells: [{ spans: [span(' ')] }] }))
+  const dockStart = windowStart(dockView, model.dock.length, dockRoom)
+  const dock = withIndicator(model.dock.slice(dockStart, dockStart + dockRoom), dockStart, dockRoom, model.dock.length, dockRoom)
+  return {
+    rows: [...header, ...visible, ...padding, ...dock, ...footer],
+    isWindowed: true,
+    total,
+    room,
+    dock: { top: header.length + room, room: dockRoom, total: model.dock.length },
+  }
 }
+
+export const isOverDock = (frame: PaneFrame, row: number | undefined): boolean =>
+  row !== undefined && frame.dock.room > 0 && row >= frame.dock.top && row < frame.dock.top + frame.dock.room
 
 // ---------------------------------------------------------------- hooks
 
 export const runOf = ($: Api): Run => (argv, init) => $.process.run(argv, init)
 
 const readSnapshot = async ($: Api): Promise<Snapshot> => {
-  const [list, tabByAgent, flipped, files, usd, context, opened, patches, records, picked, isWorking, view, commitList, scopeByAgent, branchView, steps, historyView, historyFilesBySha, accent, agentsPart, ci, contextPart, progress, running, blocked, savings] = await Promise.all([
+  const [list, tabByAgent, flipped, files, usd, context, opened, patches, records, picked, isWorking, view, commitList, scopeByAgent, branchView, steps, historyView, historyFilesBySha, accent, agentsPart, ci, contextPart, progress, running, blocked, savings, dockView] = await Promise.all([
     read($, entries), read($, tabs), read($, toggled), read($, changes), read($, costUsd), read($, contextUsage), read($, openFiles), read($, diffs),
     read($, agents), read($, pickedAgent), read($, working), read($, scroll), read($, commits), read($, scopes), read($, branch), read($, stepContext),
     read($, history), read($, historyFiles), read($, accentColor),
-    readAgents($), readCi($), readContext($), readProgress($), readRunning($), readBlocked($), readSavings($),
+    readAgents($), readCi($), readContext($), readProgress($), readRunning($), readBlocked($), readSavings($), read($, dockScroll),
   ])
   const [model, who] = await Promise.all([read($, mainModel), read($, identity)])
-  return { mainModel: model, who, accent, list, tabByAgent, flipped, files, usd, context, steps, opened, patches, records, picked, isWorking, commitList, scopeByAgent, branchView, view, historyView, historyFiles: historyFilesBySha, agentsPart, ci, contextPart, progress, running, blocked, savings }
+  return { mainModel: model, who, accent, list, tabByAgent, flipped, files, usd, context, steps, opened, patches, records, picked, isWorking, commitList, scopeByAgent, branchView, view, historyView, historyFiles: historyFilesBySha, agentsPart, ci, contextPart, progress, running, blocked, savings, dockView }
 }
 
 /** Fills in the line counts and files of up to ten commits that have none yet. */
@@ -2127,9 +2165,13 @@ export const register: Register = on => {
   on('ui.scroll', { requestId: PANE }, async ($, e, next) => {
     const snap = await readSnapshot($ as Api)
     const view = snap.view
-    const frame = paneFrame(buildPane(snap, 80), e.bodyRows, view, false)
+    const frame = paneFrame(buildPane(snap, 80, e.bodyRows), e.bodyRows, view, snap.dockView)
     if (!frame.isWindowed) return next(e)
     const isJump = Math.abs(e.by) === e.contentRows && e.contentRows !== e.bodyRows
+    if (isOverDock(frame, e.pointer?.row)) {
+      await update($, dockScroll, state => scrolled(state, e.by, frame.dock.total, frame.dock.room, isJump))
+      return {}
+    }
     await update($, scroll, state => scrolled(state, e.by, frame.total, frame.room, isJump))
     return {}
   }).catch(($, e, next) => next(e))
@@ -2202,8 +2244,8 @@ export const register: Register = on => {
     const snap = await readSnapshot($ as Api)
     const view = snap.view
     const width = Math.max(1, e.props.bodyColumns)
-    const model = buildPane(snap, width)
-    const frame = paneFrame(model, e.props.scroll.bodyRows, view, e.props.placement === 'dock')
+    const model = buildPane(snap, width, e.props.scroll.bodyRows)
+    const frame = paneFrame(model, e.props.scroll.bodyRows, view, snap.dockView)
     const run: Run = (argv, init) => $.process.run(argv, init)
     if (model.tab === 'history' && snap.historyView.state === 'idle') void reloadHistory($ as Api)
 

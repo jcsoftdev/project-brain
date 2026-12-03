@@ -112,6 +112,7 @@ declare module 'claude-code' {
       pickedAgent: Shaped<string>
       working: Shaped<boolean>
       scroll: Shaped<PaneScroll>
+      'dock-scroll': Shaped<PaneScroll>
       commits: Shaped<CommitRecord[]>
       scopes: Shaped<Record<string, CambiosScope>>
       branch: Shaped<BranchView>

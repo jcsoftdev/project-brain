@@ -106,13 +106,14 @@ describe("activity pane usage label", () => {
   });
 
   it("drops the price before the tokens, and the tokens before the duration, as the row narrows", () => {
-    expect(pane.usageRight(spent(1.84), "36m 01s", 80)).toBe("412k tok · ~$1.84   ");
+    expect(pane.usageRight(spent(1.84), "36m 01s", 80)).toBe("112k nuevos + 300k caché · ~$1.84 est.   ");
+    expect(pane.usageRight(spent(1.84), "36m 01s", 50)).toBe("412k tok · ~$1.84   ");
     expect(pane.usageRight(spent(1.84), "36m 01s", 40)).toBe("412k tok   ");
     expect(pane.usageRight(spent(1.84), "36m 01s", 30)).toBe("");
   });
 
   it("shows tokens alone when the price is unknown, and nothing without usage", () => {
-    expect(pane.usageRight(spent(null), "36m 01s", 80)).toBe("412k tok   ");
+    expect(pane.usageRight(spent(null), "36m 01s", 80)).toBe("112k nuevos + 300k caché   ");
     expect(pane.usageRight(undefined, "36m 01s", 80)).toBe("");
     expect(pane.usageRight({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, usd: 0 }, "36m 01s", 80)).toBe("");
   });
@@ -129,7 +130,7 @@ describe("activity pane usage label", () => {
     };
     const rows = running.rowsRunning(part, { width: 80, accent: "purple", isOpen: () => true });
     const right = (key: string) => rows.find(row => row.key === key)?.right?.map(one => one.text).join("");
-    expect(right("running-agent1")).toBe("412k tok · ~$1.84   36m 01s");
+    expect(right("running-agent1")).toBe("112k nuevos + 300k caché · ~$1.84 est.   36m 01s");
     expect(rows.find(row => row.key === "running-agent1")?.right?.[0]?.dim).toBe(true);
     expect(right("running-shell1")).toBe("5 s");
   });
