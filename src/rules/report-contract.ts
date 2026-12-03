@@ -24,7 +24,7 @@ End with a report of at most ~${REPORT_CONTRACT_WORD_CAP} words, in this order:
 
 /** One line for places that pay per session, such as the SessionStart reminder. */
 export const REPORT_CONTRACT_LINE =
-  `Close every delegation prompt with the report contract: Verdict (PASS/BLOCKERS/PARTIAL/DONE), ` +
+  `Close every delegation prompt with the report contract, under a \`${REPORT_CONTRACT_HEADING}\` heading: Verdict (PASS/BLOCKERS/PARTIAL/DONE), ` +
   `Changes, Tests (counts), Risks, Needs a decision; at most ~${REPORT_CONTRACT_WORD_CAP} words; ` +
   `full detail in a file under the job tmp or worktree, path in the report.`;
 

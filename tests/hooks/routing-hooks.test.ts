@@ -181,6 +181,19 @@ describe("routing-rules payload — dedup against a written rules-file section",
     expect(payload.hookSpecificOutput.additionalContext).toContain("Tier");
   });
 
+  it("tells every session to Read a file before editing it, in both forms", async () => {
+    const { buildRoutingReminder } = await import("../../src/hooks/routing-rules.js");
+    const { writeRoutingSection } = await import("../../src/registrars/routing-section.js");
+    const { READ_BEFORE_EDIT_LINE } = await import("../../src/rules/edit-discipline.js");
+
+    const full = JSON.parse(await buildRoutingReminder(undefined, rulesPath));
+    await writeRoutingSection(rulesPath, `<!-- model-routing-version: ${ROUTING_CONTENT_VERSION} -->\ncurrent table\n`);
+    const pointer = JSON.parse(await buildRoutingReminder(undefined, rulesPath));
+
+    expect(full.hookSpecificOutput.additionalContext).toContain(READ_BEFORE_EDIT_LINE);
+    expect(pointer.hookSpecificOutput.additionalContext).toContain(READ_BEFORE_EDIT_LINE);
+  });
+
   it("emits a short pointer instead of the full table when the written section is current", async () => {
     const { buildRoutingReminder } = await import("../../src/hooks/routing-rules.js");
     const { writeRoutingSection } = await import("../../src/registrars/routing-section.js");
@@ -190,8 +203,8 @@ describe("routing-rules payload — dedup against a written rules-file section",
     const payload = JSON.parse(await buildRoutingReminder(undefined, rulesPath));
     const context: string = payload.hookSpecificOutput.additionalContext;
 
-    // The pointer plus the one-line report contract; the table alone runs to thousands.
-    expect(context.length).toBeLessThan(600);
+    // The pointer plus the one-line report contract and Read rule; the table alone runs to thousands.
+    expect(context.length).toBeLessThan(700);
     expect(context).not.toContain("Tier");
     expect(context).not.toContain("| Task | Tier");
   });

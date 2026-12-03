@@ -28,6 +28,7 @@ import { loadRoutingConfig } from "../rules/model-routing-config.js";
 import { readWrittenRoutingVersion } from "../registrars/routing-section.js";
 import { ROUTING_SKILL_NAME } from "../rules/model-routing.js";
 import { REPORT_CONTRACT_LINE } from "../rules/report-contract.js";
+import { READ_BEFORE_EDIT_LINE } from "../rules/edit-discipline.js";
 import { fencedForGate } from "./gate-fence.js";
 
 /** A current section in pointer form names the skill; the inline form carries the table instead. */
@@ -63,7 +64,7 @@ export async function buildRoutingReminder(
             ? `Model routing for delegated agents: load the \`${ROUTING_SKILL_NAME}\` skill before any Agent/Task call.`
             : 'Model routing for delegated agents: the "Model routing for delegated agents" table ' +
                 "in this project's rules file is current — follow it; not repeated here.") +
-            `\n${REPORT_CONTRACT_LINE}`
+            `\n${REPORT_CONTRACT_LINE}\n${READ_BEFORE_EDIT_LINE}`
         ),
       },
     });
@@ -94,6 +95,7 @@ export async function buildRoutingReminder(
       "before raising tier. Delegate only when the work is 4+ files or a read-then-write " +
       "pair; 1-3 files to decide is cheaper inline.",
     REPORT_CONTRACT_LINE,
+    READ_BEFORE_EDIT_LINE,
   ].join("\n");
 
   return JSON.stringify({
