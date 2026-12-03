@@ -2,16 +2,14 @@ import { beforeAll, describe, expect, it, mock } from "bun:test";
 import { join } from "node:path";
 
 type FailureKind = "probe" | "error";
-type CallLook = { tool: string; input?: unknown; output?: unknown; isRunning?: boolean; isErrored?: boolean; isInterrupted?: boolean };
-type GroupTally = { ok: number; probes: number; errors: number; interrupted: number; running: number };
+type Entry = { id: string; tool: string; summary: string; status: string; output: string; startedAt: number; command?: string; file?: string };
 
 interface PaneModule {
   ICONS: Record<string, string>;
   summarize(input: Record<string, unknown>): string;
   failureKind(tool: string, input: Record<string, unknown>, output?: unknown): FailureKind;
   failureLine(tool: string, input: Record<string, unknown>): { kind: FailureKind; text: string; style: Record<string, unknown> };
-  tallyCalls(calls: CallLook[]): GroupTally;
-  tallyLine(tally: GroupTally): string;
+  groupSteps(list: Entry[]): { key: string; items: Entry[] }[];
 }
 
 const HOOKS = join(import.meta.dir, "../../templates/claude-tui/activity-pane/hooks");
@@ -87,29 +85,10 @@ describe("summarize", () => {
   });
 });
 
-describe("tallyCalls and tallyLine", () => {
-  it("counts successes, negative answers, failures and interruptions apart", () => {
-    const tally = pane.tallyCalls([
-      { tool: "Bash", input: bash("git status") },
-      { tool: "Edit", input: { file_path: "a.ts" } },
-      { tool: "Bash", input: bash("git merge-base --is-ancestor a main"), isErrored: true },
-      { tool: "Read", input: { file_path: "missing.md" }, output: "File does not exist.", isErrored: true },
-      { tool: "Bash", input: bash("git apply x.patch"), isErrored: true },
-      { tool: "Bash", input: bash("sleep 9"), isInterrupted: true },
-      { tool: "Bash", input: bash("bun test"), isRunning: true },
-    ]);
-    expect(tally).toEqual({ ok: 2, probes: 2, errors: 1, interrupted: 1, running: 1 });
-    expect(pane.tallyLine(tally)).toBe(
-      `${pane.ICONS.ok} 2 herramientas bien · ${pane.ICONS.running} 1 en curso · 2 comprobaciones con respuesta «no» · 1 con error · 1 interrumpida`,
-    );
-  });
-
-  it("shows only the success count when nothing failed", () => {
-    expect(pane.tallyLine({ ok: 1, probes: 0, errors: 0, interrupted: 0, running: 0 })).toBe(`${pane.ICONS.ok} 1 herramienta bien`);
-  });
-
-  it("a group still running says so instead of zero successes", () => {
-    const tally = pane.tallyCalls([{ tool: "Bash", input: bash("bun test"), isRunning: true }]);
-    expect(pane.tallyLine(tally)).toBe(`${pane.ICONS.running} 1 en curso`);
+describe("groupSteps", () => {
+  it("keeps every call of a step, so the pane can unfold it", () => {
+    const entry = (id: string, file: string): Entry => ({ id, tool: "Edit", summary: file, status: "ok", output: "", startedAt: 0, file });
+    const [step] = pane.groupSteps([entry("a", "x.ts"), entry("b", "y.ts")]);
+    expect(step?.items.map((one) => one.id)).toEqual(["a", "b"]);
   });
 });
