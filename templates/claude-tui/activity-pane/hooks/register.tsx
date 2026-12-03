@@ -296,44 +296,57 @@ const PROBES: RegExp[] = [
   /^(command\s+-v|which|type)\s/,
 ]
 
-const decidingCommand = (command: string): string =>
-  (oneLine(command).split(/&&|\|\||;|\|/).map(part => part.trim()).filter(Boolean).at(-1) ?? '').replace(/^!\s*/, '')
+const SHELL_SEPARATORS = /&&|\|\||;|\||\n/
+const CHANGE_DIR = /^cd\s/
+
+const loneCommand = (command: string): string | undefined => {
+  const parts = clean(command)
+    .split(SHELL_SEPARATORS)
+    .map(part => part.trim())
+    .filter(Boolean)
+  const rest = parts.filter((part, index) => !(CHANGE_DIR.test(part) && index < parts.length - 1))
+  return rest.length === 1 ? rest[0] : undefined
+}
+
+const MISSING_FILE = /does not exist|no such file|ENOENT/i
 
 export type FailureKind = 'probe' | 'error'
 
 const ANSWERED_NO = 1
 
 export const failureKind = (tool: string, input: Record<string, unknown>, output?: unknown): FailureKind => {
-  if (tool === 'Read') return 'probe'
+  if (tool === 'Read') return typeof output === 'string' && MISSING_FILE.test(output) ? 'probe' : 'error'
   if (tool !== 'Bash') return 'error'
   const command = text(input.command)
   if (command === undefined) return 'error'
   const exitCode = exitCodeOf(typeof output === 'string' ? output : undefined, true)
   if (exitCode !== undefined && exitCode !== ANSWERED_NO) return 'error'
-  const deciding = decidingCommand(command)
-  return PROBES.some(probe => probe.test(deciding)) ? 'probe' : 'error'
+  const deciding = loneCommand(command)
+  return deciding !== undefined && PROBES.some(probe => probe.test(deciding)) ? 'probe' : 'error'
 }
 
 export type CallLook = { tool: string; input?: unknown; output?: unknown; isRunning?: boolean; isErrored?: boolean; isInterrupted?: boolean }
-export type GroupTally = { ok: number; probes: number; errors: number; interrupted: number }
+export type GroupTally = { ok: number; probes: number; errors: number; interrupted: number; running: number }
 
 export const tallyCalls = (calls: readonly CallLook[]): GroupTally =>
   calls.reduce<GroupTally>(
     (tally, call) => {
-      if (call.isRunning) return tally
+      if (call.isRunning) return { ...tally, running: tally.running + 1 }
       if (call.isInterrupted) return { ...tally, interrupted: tally.interrupted + 1 }
       if (!call.isErrored) return { ...tally, ok: tally.ok + 1 }
       return failureKind(call.tool, (call.input ?? {}) as Record<string, unknown>, call.output) === 'probe'
         ? { ...tally, probes: tally.probes + 1 }
         : { ...tally, errors: tally.errors + 1 }
     },
-    { ok: 0, probes: 0, errors: 0, interrupted: 0 },
+    { ok: 0, probes: 0, errors: 0, interrupted: 0, running: 0 },
   )
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
 
 export const tallyLine = (tally: GroupTally): string => {
-  const parts = [`${ICONS.ok} ${plural(tally.ok, 'herramienta bien', 'herramientas bien')}`]
+  const parts: string[] = []
+  if (tally.ok > 0 || tally.running === 0) parts.push(`${ICONS.ok} ${plural(tally.ok, 'herramienta bien', 'herramientas bien')}`)
+  if (tally.running > 0) parts.push(`${ICONS.running} ${tally.running} en curso`)
   if (tally.probes > 0) parts.push(plural(tally.probes, 'comprobación con respuesta «no»', 'comprobaciones con respuesta «no»'))
   if (tally.errors > 0) parts.push(`${tally.errors} con error`)
   if (tally.interrupted > 0) parts.push(plural(tally.interrupted, 'interrumpida', 'interrumpidas'))
@@ -2254,6 +2267,7 @@ export const register: Register = on => {
     if (e.props.isInterrupted) {
       return <Text dimColor wrap="truncate-end">{ICONS.interrupted} {withSummary(`interrumpido: ${e.props.tool}`, summary)}</Text>
     }
+    if (e.props.isRunning) return <Text dimColor wrap="truncate-end">{ICONS.running} {withSummary(e.props.tool, summary)}</Text>
     if (!e.props.isErrored) return <Text dimColor wrap="truncate-end">{ICONS.ok} {withSummary(e.props.tool, summary)}</Text>
     const failure = failureLine(e.props.tool, input, e.props.output)
     return <Text {...failure.style} wrap="truncate-end">{failure.text}</Text>
@@ -2276,7 +2290,7 @@ export const register: Register = on => {
         {notable.map(call => {
           const input = (call.input ?? {}) as Record<string, unknown>
           const failure = failureLine(call.tool, input, call.output)
-          return call.isErrored ? (
+          return !call.isInterrupted ? (
             <Text {...failure.style} wrap="truncate-end">{failure.text}</Text>
           ) : (
             <Text dimColor wrap="truncate-end">{ICONS.interrupted} {withSummary(`interrumpido: ${call.tool}`, summarize(input))}</Text>
