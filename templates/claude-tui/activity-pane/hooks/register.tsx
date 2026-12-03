@@ -325,34 +325,6 @@ export const failureKind = (tool: string, input: Record<string, unknown>, output
   return deciding !== undefined && PROBES.some(probe => probe.test(deciding)) ? 'probe' : 'error'
 }
 
-export type CallLook = { tool: string; input?: unknown; output?: unknown; isRunning?: boolean; isErrored?: boolean; isInterrupted?: boolean }
-export type GroupTally = { ok: number; probes: number; errors: number; interrupted: number; running: number }
-
-export const tallyCalls = (calls: readonly CallLook[]): GroupTally =>
-  calls.reduce<GroupTally>(
-    (tally, call) => {
-      if (call.isRunning) return { ...tally, running: tally.running + 1 }
-      if (call.isInterrupted) return { ...tally, interrupted: tally.interrupted + 1 }
-      if (!call.isErrored) return { ...tally, ok: tally.ok + 1 }
-      return failureKind(call.tool, (call.input ?? {}) as Record<string, unknown>, call.output) === 'probe'
-        ? { ...tally, probes: tally.probes + 1 }
-        : { ...tally, errors: tally.errors + 1 }
-    },
-    { ok: 0, probes: 0, errors: 0, interrupted: 0, running: 0 },
-  )
-
-const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
-
-export const tallyLine = (tally: GroupTally): string => {
-  const parts: string[] = []
-  if (tally.ok > 0 || tally.running === 0) parts.push(`${ICONS.ok} ${plural(tally.ok, 'herramienta bien', 'herramientas bien')}`)
-  if (tally.running > 0) parts.push(`${ICONS.running} ${tally.running} en curso`)
-  if (tally.probes > 0) parts.push(plural(tally.probes, 'comprobación con respuesta «no»', 'comprobaciones con respuesta «no»'))
-  if (tally.errors > 0) parts.push(`${tally.errors} con error`)
-  if (tally.interrupted > 0) parts.push(plural(tally.interrupted, 'interrumpida', 'interrumpidas'))
-  return parts.join(' · ')
-}
-
 export const withSummary = (head: string, summary: string): string => (summary === '' ? head : `${head}: ${summary}`)
 
 const FAILURE_STYLE: Record<FailureKind, { dimColor?: true; color?: 'error' }> = {
@@ -1007,6 +979,7 @@ export type Step = {
   detail: string
   status: CallStatus
   durationMs?: number
+  items: ToolEntry[]
 }
 
 export const stepKindOf = (entry: ToolEntry): StepKind => {
@@ -1115,7 +1088,7 @@ export const groupSteps = (list: ToolEntry[]): Step[] => {
   }
   return groups.map(({ kind, items }) => {
     const status = groupStatus(items)
-    return { key: items[0]?.id ?? kind, kind, status, durationMs: wallTime(items), ...describeStep(kind, items, status === 'running') }
+    return { key: items[0]?.id ?? kind, kind, status, durationMs: wallTime(items), items, ...describeStep(kind, items, status === 'running') }
   })
 }
 
@@ -1482,17 +1455,43 @@ export const buildPane = (snap: Snapshot, width: number, paneRows?: number): Pan
     return [toggleRow(key, label, open), ...(open ? body() : [])]
   }
 
+  const itemRows = (entry: ToolEntry, keyPrefix: string): Row[] => {
+    if (entry.command !== undefined) return commandRows(entry, keyPrefix).map(row => ({ ...row, cells: row.cells.map(cell => ({ ...cell, spans: [span('    '), ...cell.spans] })) }))
+    const look = STATUS_LOOK[entry.status]
+    const what = entry.file ?? entry.summary
+    const failure = entry.status === 'error' ? failureLine(entry.tool, { file_path: entry.file }, entry.output) : undefined
+    const call = failure === undefined
+      ? [span(`    ${look.icon} `, { color: look.color }), span(fit(withSummary(entry.tool, what), width - 14))]
+      : [span(`    ${fit(failure.text, width - 10)}`, failure.kind === 'probe' ? { dim: true } : { color: 'error' })]
+    const rows: Row[] = [
+      {
+        key: `${keyPrefix}-call`,
+        cells: [{ spans: call }],
+        right: [span(entry.status === 'running' ? '…' : seconds(entry.durationMs), { dim: true })],
+      },
+    ]
+    if (entry.output === '') return rows
+    const outputOpen = isOpen(`${keyPrefix}-output`, entry.status === 'error' || entry.status === 'denied')
+    rows.push(toggleRow(`${keyPrefix}-output`, outputOpen ? 'Ocultar resultado' : 'Ver resultado', outputOpen, '      '))
+    if (outputOpen) entry.output.split('\n').forEach((out, index) => rows.push(line(`${keyPrefix}-out-${index}`, `        ${out}`, { dim: true })))
+    return rows
+  }
+
   const stepRows = (steps: Step[]): Row[] =>
     steps.flatMap(step => {
       const look = STATUS_LOOK[step.status]
       const right = step.status === 'running' ? '…' : seconds(step.durationMs)
+      const key = `step-${step.key}`
+      const open = isOpen(key, false)
+      const title = `${open ? '▾' : '▸'} ${KIND_ICONS[step.kind]} ${step.title}`
       return [
         {
-          key: `step-${step.key}`,
-          cells: [{ spans: [span(`${look.icon} `, { color: look.color }), span(`${KIND_ICONS[step.kind]} ${fit(step.title, width - right.length - 6)}`)] }],
+          key,
+          cells: [{ spans: [span(`${look.icon} `, { color: look.color }), span(fit(title, width - right.length - 6))], action: { kind: 'toggle', key }, label: open ? 'Ocultar detalle' : 'Ver detalle', key: `btn-${key}` }],
           right: [span(right, { dim: true })],
         },
         ...(step.detail === '' ? [] : [line(`detail-${step.key}`, `    ${step.detail}`, { dim: true })]),
+        ...(open ? step.items.flatMap(entry => itemRows(entry, `${key}-${entry.id}`)) : []),
       ]
     })
 
@@ -2261,16 +2260,8 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     if (e.props.isExpanded === true) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    const input = (e.props.input ?? {}) as Record<string, unknown>
-    const summary = summarize(input)
-    if (e.props.isInterrupted) {
-      return <Text dimColor wrap="truncate-end">{ICONS.interrupted} {withSummary(`interrumpido: ${e.props.tool}`, summary)}</Text>
-    }
-    if (e.props.isRunning) return <Text dimColor wrap="truncate-end">{ICONS.running} {withSummary(e.props.tool, summary)}</Text>
-    if (!e.props.isErrored) return <Text dimColor wrap="truncate-end">{ICONS.ok} {withSummary(e.props.tool, summary)}</Text>
-    const failure = failureLine(e.props.tool, input, e.props.output)
-    return <Text {...failure.style} wrap="truncate-end">{failure.text}</Text>
+    const { Box } = $.ui.resolve(e)
+    return <Box />
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
@@ -2280,24 +2271,9 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
-    if (e.props.isExpanded) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    const calls = e.props.calls
-    const notable = calls.filter(call => call.isErrored || call.isInterrupted)
-    return (
-      <Box flexDirection="column">
-        <Text dimColor wrap="truncate-end">{tallyLine(tallyCalls(calls))}</Text>
-        {notable.map(call => {
-          const input = (call.input ?? {}) as Record<string, unknown>
-          const failure = failureLine(call.tool, input, call.output)
-          return !call.isInterrupted ? (
-            <Text {...failure.style} wrap="truncate-end">{failure.text}</Text>
-          ) : (
-            <Text dimColor wrap="truncate-end">{ICONS.interrupted} {withSummary(`interrumpido: ${call.tool}`, summarize(input))}</Text>
-          )
-        })}
-      </Box>
-    )
+    if (e.props.isExpanded === true) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
   })
 
   on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
