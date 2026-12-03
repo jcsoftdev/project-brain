@@ -281,7 +281,76 @@ export const summarize = (input: Record<string, unknown>): string => {
   const field = SUMMARY_FIELDS.find(name => text(input[name]) !== undefined)
   if (field) return oneLine(String(input[field])).slice(0, 200)
   const own = Object.fromEntries(Object.entries(input).filter(([name]) => !ENVELOPE_FIELDS.has(name)))
+  if (Object.keys(own).length === 0) return ''
   return oneLine(JSON.stringify(own)).slice(0, 200)
+}
+
+const PROBES: RegExp[] = [
+  /^git\s+merge-base\s+.*--is-ancestor\b/,
+  /^git\s+cat-file\s+-e\b/,
+  /^git\s+(diff|diff-index)\s+.*--(quiet|exit-code)\b/,
+  /^git\s+(show-ref|rev-parse)\s+.*--(verify|quiet)\b/,
+  /^git\s+(grep|ls-files\s+.*--error-unmatch)\b/,
+  /^(test|\[|\[\[)\s/,
+  /^(grep|egrep|fgrep|rg|diff|cmp|pgrep)\b/,
+  /^(command\s+-v|which|type)\s/,
+]
+
+const decidingCommand = (command: string): string =>
+  (oneLine(command).split(/&&|\|\||;|\|/).map(part => part.trim()).filter(Boolean).at(-1) ?? '').replace(/^!\s*/, '')
+
+export type FailureKind = 'probe' | 'error'
+
+const ANSWERED_NO = 1
+
+export const failureKind = (tool: string, input: Record<string, unknown>, output?: unknown): FailureKind => {
+  if (tool === 'Read') return 'probe'
+  if (tool !== 'Bash') return 'error'
+  const command = text(input.command)
+  if (command === undefined) return 'error'
+  const exitCode = exitCodeOf(typeof output === 'string' ? output : undefined, true)
+  if (exitCode !== undefined && exitCode !== ANSWERED_NO) return 'error'
+  const deciding = decidingCommand(command)
+  return PROBES.some(probe => probe.test(deciding)) ? 'probe' : 'error'
+}
+
+export type CallLook = { tool: string; input?: unknown; output?: unknown; isRunning?: boolean; isErrored?: boolean; isInterrupted?: boolean }
+export type GroupTally = { ok: number; probes: number; errors: number; interrupted: number }
+
+export const tallyCalls = (calls: readonly CallLook[]): GroupTally =>
+  calls.reduce<GroupTally>(
+    (tally, call) => {
+      if (call.isRunning) return tally
+      if (call.isInterrupted) return { ...tally, interrupted: tally.interrupted + 1 }
+      if (!call.isErrored) return { ...tally, ok: tally.ok + 1 }
+      return failureKind(call.tool, (call.input ?? {}) as Record<string, unknown>, call.output) === 'probe'
+        ? { ...tally, probes: tally.probes + 1 }
+        : { ...tally, errors: tally.errors + 1 }
+    },
+    { ok: 0, probes: 0, errors: 0, interrupted: 0 },
+  )
+
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
+
+export const tallyLine = (tally: GroupTally): string => {
+  const parts = [`${ICONS.ok} ${plural(tally.ok, 'herramienta bien', 'herramientas bien')}`]
+  if (tally.probes > 0) parts.push(plural(tally.probes, 'comprobación con respuesta «no»', 'comprobaciones con respuesta «no»'))
+  if (tally.errors > 0) parts.push(`${tally.errors} con error`)
+  if (tally.interrupted > 0) parts.push(plural(tally.interrupted, 'interrumpida', 'interrumpidas'))
+  return parts.join(' · ')
+}
+
+export const withSummary = (head: string, summary: string): string => (summary === '' ? head : `${head}: ${summary}`)
+
+const FAILURE_STYLE: Record<FailureKind, { dimColor?: true; color?: 'error' }> = {
+  probe: { dimColor: true },
+  error: { color: 'error' },
+}
+
+export const failureLine = (tool: string, input: Record<string, unknown>, output?: unknown) => {
+  const kind = failureKind(tool, input, output)
+  const head = kind === 'probe' ? `${ICONS.question} ${tool} respondió «no»` : `${ICONS.error} ${tool} falló`
+  return { kind, text: withSummary(head, summarize(input)), style: FAILURE_STYLE[kind] }
 }
 
 const lastLines = (raw: string | undefined, count: number): string =>
@@ -2180,16 +2249,14 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     if (e.props.isExpanded === true) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const summary = summarize((e.props.input ?? {}) as Record<string, unknown>)
+    const input = (e.props.input ?? {}) as Record<string, unknown>
+    const summary = summarize(input)
     if (e.props.isInterrupted) {
-      return <Text dimColor wrap="truncate-end">{ICONS.interrupted} interrumpido: {e.props.tool} {summary}</Text>
+      return <Text dimColor wrap="truncate-end">{ICONS.interrupted} {withSummary(`interrumpido: ${e.props.tool}`, summary)}</Text>
     }
-    if (!e.props.isErrored) return <Box />
-    return (
-      <Text color="error" wrap="truncate-end">
-        {ICONS.error} {e.props.tool} falló: {summary}
-      </Text>
-    )
+    if (!e.props.isErrored) return <Text dimColor wrap="truncate-end">{ICONS.ok} {withSummary(e.props.tool, summary)}</Text>
+    const failure = failureLine(e.props.tool, input, e.props.output)
+    return <Text {...failure.style} wrap="truncate-end">{failure.text}</Text>
   })
 
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
@@ -2201,16 +2268,18 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     if (e.props.isExpanded) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const notable = e.props.calls.filter(call => call.isErrored || call.isInterrupted)
-    if (notable.length === 0) return <Box />
+    const calls = e.props.calls
+    const notable = calls.filter(call => call.isErrored || call.isInterrupted)
     return (
       <Box flexDirection="column">
+        <Text dimColor wrap="truncate-end">{tallyLine(tallyCalls(calls))}</Text>
         {notable.map(call => {
-          const summary = summarize((call.input ?? {}) as Record<string, unknown>)
+          const input = (call.input ?? {}) as Record<string, unknown>
+          const failure = failureLine(call.tool, input, call.output)
           return call.isErrored ? (
-            <Text color="error" wrap="truncate-end">{ICONS.error} {call.tool} falló: {summary}</Text>
+            <Text {...failure.style} wrap="truncate-end">{failure.text}</Text>
           ) : (
-            <Text dimColor wrap="truncate-end">{ICONS.interrupted} interrumpido: {call.tool} {summary}</Text>
+            <Text dimColor wrap="truncate-end">{ICONS.interrupted} {withSummary(`interrumpido: ${call.tool}`, summarize(input))}</Text>
           )
         })}
       </Box>
