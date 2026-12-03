@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { tableDirName, metaFileName } from "./table-name.js";
 import type { TableMeta } from "./meta.js";
+import type { SeedSource } from "../git/worktree.js";
 
 export type SeedRefusal =
   | "not-a-worktree"
@@ -46,6 +47,25 @@ export function decideSeed(inputs: SeedInputs): SeedRefusal | null {
   if (inputs.target.model && model !== inputs.target.model) return "embedding-mismatch";
 
   return null;
+}
+
+const TERMINAL_REFUSALS: ReadonlySet<SeedRefusal> = new Set(["not-a-worktree", "already-indexed"]);
+const REFUSAL_PRECEDENCE: SeedRefusal[] = ["embedding-mismatch", "unverifiable-copy", "no-base-index"];
+
+export type SeedFromCheckoutsOptions = Omit<SeedOptions, "baseRoot" | "baseProject"> & {
+  sources: Array<Pick<SeedSource, "root" | "project">>;
+};
+
+export async function seedFromCheckouts(options: SeedFromCheckoutsOptions): Promise<SeedOutcome> {
+  const { sources, ...rest } = options;
+  const refusals = new Set<SeedRefusal>();
+  for (const source of sources) {
+    const outcome = await seedWorktreeIndex({ ...rest, baseRoot: source.root, baseProject: source.project });
+    if (outcome.seeded || TERMINAL_REFUSALS.has(outcome.reason)) return outcome;
+    refusals.add(outcome.reason);
+  }
+  const reason = REFUSAL_PRECEDENCE.find((refusal) => refusals.has(refusal)) ?? "no-base-index";
+  return { seeded: false, reason };
 }
 
 export interface SeedOptions {

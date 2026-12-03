@@ -85,5 +85,7 @@ inside a sub-agent so your own context keeps the conclusion and not the
 transcript. Structural lookups — `find_symbol`, `find_callers`, `find_callees`,
 `impact` — return a handful of lines and belong inline.
 
-Override any of this in `{{configPath}}`: `models` remaps tiers per host,
-`rules` adds or retiers a task.
+The tiers above already include the user's overrides, so there is nothing to read
+at delegation time. To change them, create `{{configPath}}` (it does not exist
+until someone writes it): `models` remaps tiers per host, `rules` adds or
+retiers a task. `project-brain setup` applies it.

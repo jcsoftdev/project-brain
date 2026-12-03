@@ -9,6 +9,9 @@ interface PaneModule {
   paint(one: { color?: string; dim?: boolean; bold?: boolean; inverse?: boolean }): { color: string; backgroundColor?: string };
   PANE_ARGS: { backgroundColor?: string };
   blend(hex: string, into: string, share: number): string;
+  isOpenByDefault(rows: number, paneRows: number | undefined): boolean;
+  paneFrame(model: unknown, bodyRows: number, view: { offset: number; follow: boolean }, dockView: { offset: number; follow: boolean }): { rows: { key: string }[]; room: number; dock: { top: number; room: number; total: number } };
+  isOverDock(frame: unknown, row: number | undefined): boolean;
   againstCompaction(usage: { tokens?: number; window: number; percent?: number }, compactionWindow: number): { tokens?: number; window: number; percent?: number };
 }
 
@@ -111,5 +114,52 @@ describe("activity pane palette (Dracula)", () => {
 
   it("draws an inverse span as a pill: its colour as the fill, the pane background as the text", () => {
     expect(pane.paint({ color: "claude", inverse: true })).toEqual({ color: "#17141d", backgroundColor: "#ff79c6" });
+  });
+});
+
+describe("activity pane uncommitted section", () => {
+  it.each([
+    [10, 40, true],
+    [18, 40, true],
+    [19, 40, false],
+    [36, 40, false],
+    [36, undefined, true],
+  ])("%i rows in a %s-row pane opens: %s", (rows, paneRows, expected) => {
+    expect(pane.isOpenByDefault(rows, paneRows)).toBe(expected);
+  });
+});
+
+describe("activity pane dock", () => {
+  const rows = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => ({ key: `${prefix}-${index}`, cells: [] }));
+  const model = { header: rows("h", 2), body: rows("b", 30), dock: rows("d", 20), footer: rows("f", 2), scope: "main", cambios: "uncommitted", tab: "summary" };
+  const top = { offset: 0, follow: false };
+
+  it("pins the dock above the footer at no more than 40% of the rows", () => {
+    const frame = pane.paneFrame(model, 40, top, top);
+    expect(frame.dock).toEqual({ top: 22, room: 16, total: 20 });
+    expect(frame.rows.map(one => one.key).slice(22, 24)).toEqual(["d-0", "d-1"]);
+    expect(frame.rows.at(-1)?.key).toBe("f-1");
+    expect(frame.rows).toHaveLength(40);
+  });
+
+  it("scrolls the dock on its own window", () => {
+    const frame = pane.paneFrame(model, 40, top, { offset: 4, follow: false });
+    expect(frame.rows.map(one => one.key).slice(22, 24)).toEqual(["d-4", "d-5"]);
+    expect(frame.rows[2]?.key).toBe("b-0");
+  });
+
+  it("routes a wheel tick over the dock to the dock", () => {
+    const frame = pane.paneFrame(model, 40, top, top);
+    expect(pane.isOverDock(frame, 21)).toBe(false);
+    expect(pane.isOverDock(frame, 22)).toBe(true);
+    expect(pane.isOverDock(frame, 37)).toBe(true);
+    expect(pane.isOverDock(frame, 38)).toBe(false);
+    expect(pane.isOverDock(frame, undefined)).toBe(false);
+  });
+
+  it("pads a short body so the dock stays at the bottom", () => {
+    const frame = pane.paneFrame({ ...model, body: rows("b", 3) }, 40, top, top);
+    expect(frame.dock.top).toBe(22);
+    expect(frame.rows[22]?.key).toBe("d-0");
   });
 });

@@ -1,8 +1,8 @@
 import { describe, it, expect } from "bun:test";
-import { getModelRoutingSection } from "../../src/rules/model-routing.js";
+import { getModelRoutingSection, getModelRoutingPointer } from "../../src/rules/model-routing.js";
 import { getRegistrars } from "../../src/registrars/types.js";
 import { ROUTING_CONTENT_VERSION, MODEL_ROUTING } from "../../src/constants.js";
-import { mergeRoutingConfig } from "../../src/rules/model-routing-config.js";
+import { mergeRoutingConfig, ROUTING_CONFIG_PATH } from "../../src/rules/model-routing-config.js";
 
 const registrars = await getRegistrars();
 const eligible = registrars.filter((r) => r.routing);
@@ -139,5 +139,22 @@ describe("getModelRoutingSection", () => {
   it("keeps every built-in rule in the rendered table", async () => {
     const content = await getModelRoutingSection(registrars[0]!, mergeRoutingConfig(null));
     for (const rule of MODEL_ROUTING) expect(content).toContain(rule.task);
+  });
+});
+
+describe("the optional overrides file", () => {
+  const claude = eligible.find((r) => r.name === "Claude Code")!;
+
+  it("tells the agent the overrides are already applied, so a missing file is never read", async () => {
+    const pointer = await getModelRoutingPointer(claude);
+    expect(pointer).toContain(ROUTING_CONFIG_PATH);
+    expect(pointer).toContain("do not read the file before delegating");
+  });
+
+  it("says in the full guidance that the file may not exist and setup applies it", async () => {
+    const content = await getModelRoutingSection(claude, mergeRoutingConfig(null));
+    expect(content).toContain("nothing to read");
+    expect(content).toContain("does not exist");
+    expect(content).toContain("`project-brain setup` applies it");
   });
 });
