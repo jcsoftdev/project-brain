@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Api, Row, Span, Tone } from './register'
-import { ICONS, clean, fit, shortName, span, usageRight } from './register'
+import { ICONS, clean, estimatedUsd, fit, shortName, span, summedUsd, usageBreakdown, usageRight } from './register'
 import type { AgentUsage } from '../types'
 import { notify } from './feat-notify'
 
@@ -58,7 +58,7 @@ const OUTPUT_PATH = /^\/(?:[^\0/]+\/)+tasks\/[A-Za-z0-9_-]{4,64}\.output$/
 const NOTICE_DOORS = new Set(['prompt', 'delivery', 'attachment', 'queue', 'hook-context', 'notice'])
 
 const tasksAtom = atom({ plugin: 'project-brain-activity', key: 'runningTasks' } as const, [] as RunningTask[], { shape: 'running-tasks-1' })
-const agentUsage = atom({ plugin: 'project-brain-activity', key: 'agentUsage' } as const, {} as Record<string, AgentUsage>, { shape: 'agent-usage-1' })
+const agentUsage = atom({ plugin: 'project-brain-activity', key: 'agentUsage' } as const, {} as Record<string, AgentUsage>, { shape: 'agent-usage-2' })
 const tickAtom = atom({ plugin: 'project-brain-activity', key: 'runningTick' } as const, 0, { shape: 'running-tick-1' })
 
 // A reload drops these; session.start restarts the timer when work is still running.
@@ -285,7 +285,8 @@ export const rowsRunning = (part: RunningPart, ctx: { width: number; accent: str
   const width = Math.max(10, ctx.width)
   const live = shown.filter(isRunning).length
   const open = ctx.isOpen(SECTION_KEY, true)
-  const title = `${open ? '▼' : '▶'} ◷ En curso · ${live}`
+  const spentAll = summedUsd(shown.filter(task => task.kind === 'agent').map(task => part.usage?.[task.id]))
+  const title = `${open ? '▼' : '▶'} ◷ En curso · ${live}${spentAll === null ? '' : ` · ${estimatedUsd(spentAll)}`}`
   const rows: Row[] = [{
     key: SECTION_KEY,
     cells: [{ spans: [span(fit(title, width), { bold: true, color: live > 0 ? ctx.accent : undefined })], action: { kind: 'toggle', key: SECTION_KEY }, label: 'En curso', key: `btn-${SECTION_KEY}` }],
@@ -293,6 +294,17 @@ export const rowsRunning = (part: RunningPart, ctx: { width: number; accent: str
   if (!open) return rows
   const usageOf = (task: RunningTask, base: string): string => (task.kind === 'agent' ? usageRight(part.usage?.[task.id], base, width) : '')
   const withUsage = (spent: string, right: Span[]): Span[] => (spent === '' ? right : [span(spent, { dim: true }), ...right])
+  const usageKey = (task: RunningTask): string => `running-${task.id}-usage`
+  const breakdownOf = (task: RunningTask): string => {
+    const usage = task.kind === 'agent' ? part.usage?.[task.id] : undefined
+    return usage === undefined ? '' : usageBreakdown(usage)
+  }
+  const toggled = (task: RunningTask, spans: Span[]): Row['cells'][number] =>
+    breakdownOf(task) === '' ? { spans } : { spans, action: { kind: 'toggle', key: usageKey(task) }, label: 'Consumo', key: `btn-${usageKey(task)}` }
+  const pushBreakdown = (task: RunningTask): void => {
+    const text = breakdownOf(task)
+    if (text !== '' && ctx.isOpen(usageKey(task), false)) rows.push({ key: usageKey(task), cells: [{ spans: [span(fit(`      └ ${text}`, width), { dim: true })] }] })
+  }
   for (const task of shown) {
     const who = task.agentLabel !== undefined ? `${clean(task.agentLabel)} · ` : ''
     const label = clean(task.label)
@@ -301,9 +313,10 @@ export const rowsRunning = (part: RunningPart, ctx: { width: number; accent: str
       const spent = usageOf(task, right)
       rows.push({
         key: `running-${task.id}`,
-        cells: [{ spans: [span(`  ${ICONS.running} `, { color: 'warning' }), span(`${kindIcon(task.kind)} ${fit(label, width - spent.length - right.length - 8)}`)] }],
+        cells: [toggled(task, [span(`  ${ICONS.running} `, { color: 'warning' }), span(`${kindIcon(task.kind)} ${fit(label, width - spent.length - right.length - 8)}`)])],
         right: withUsage(spent, [span(right, { color: 'warning' })]),
       })
+      pushBreakdown(task)
       const detail = `${who}${clean(task.lastLine ?? '')}`
       if (detail !== '') rows.push({ key: `running-${task.id}-line`, cells: [{ spans: [span(fit(`      └ ${detail}`, width), { dim: true })] }] })
       continue
@@ -315,9 +328,10 @@ export const rowsRunning = (part: RunningPart, ctx: { width: number; accent: str
     const spent = usageOf(task, rightText)
     rows.push({
       key: `running-${task.id}`,
-      cells: [{ spans: [span(`  ${look.icon} `, { color: look.color }), span(`${kindIcon(task.kind)} ${fit(`${who}${label}`, width - spent.length - rightText.length - 8)}`, { dim: true })] }],
+      cells: [toggled(task, [span(`  ${look.icon} `, { color: look.color }), span(`${kindIcon(task.kind)} ${fit(`${who}${label}`, width - spent.length - rightText.length - 8)}`, { dim: true })])],
       right: withUsage(spent, verdict ? [span(verdict, { color: verdict === 'PASS' ? 'success' : 'error' }), span(` ${took}`, { dim: true })] : [span(took, { dim: true })]),
     })
+    pushBreakdown(task)
   }
   return rows
 }
