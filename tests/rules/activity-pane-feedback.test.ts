@@ -8,7 +8,10 @@ interface PaneModule {
   ICONS: Record<string, string>;
   summarize(input: Record<string, unknown>): string;
   failureKind(tool: string, input: Record<string, unknown>, output?: unknown): FailureKind;
-  failureLine(tool: string, input: Record<string, unknown>): { kind: FailureKind; text: string; style: Record<string, unknown> };
+  shownCommand(command: string): string;
+  shownOutput(output: string): string;
+  tallyStep(items: Entry[]): { ok: number; no: number; failed: number };
+  tallyText(tally: { ok: number; no: number; failed: number }): string;
   groupSteps(list: Entry[]): { key: string; items: Entry[] }[];
 }
 
@@ -61,24 +64,6 @@ describe("failureKind with the exit code the model read", () => {
   it("an unstated exit code falls back to the command", () => expect(pane.failureKind("Bash", probe, "")).toBe("probe"));
 });
 
-describe("failureLine", () => {
-  it("reads a probe as a dim negative answer, not a failure", () => {
-    const line = pane.failureLine("Bash", bash("git cat-file -e origin/main:a.md"));
-    expect(line.text).toBe(`${pane.ICONS.question} Bash respondió «no»: git cat-file -e origin/main:a.md`);
-    expect(line.style).toEqual({ dimColor: true });
-  });
-
-  it("keeps a real failure red", () => {
-    const line = pane.failureLine("Bash", bash("git apply --check -"));
-    expect(line.text).toBe(`${pane.ICONS.error} Bash falló: git apply --check -`);
-    expect(line.style).toEqual({ color: "error" });
-  });
-
-  it("drops the empty summary instead of printing {}", () => {
-    expect(pane.failureLine("REPL", {}).text).toBe(`${pane.ICONS.error} REPL falló`);
-  });
-});
-
 describe("summarize", () => {
   it("returns an empty string when the input has no own fields", () => {
     expect(pane.summarize({ tool_use_id: "t1" })).toBe("");
@@ -90,5 +75,40 @@ describe("groupSteps", () => {
     const entry = (id: string, file: string): Entry => ({ id, tool: "Edit", summary: file, status: "ok", output: "", startedAt: 0, file });
     const [step] = pane.groupSteps([entry("a", "x.ts"), entry("b", "y.ts")]);
     expect(step?.items.map((one) => one.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("shownCommand", () => {
+  it.each([
+    ["cd '/Users/me/repo/.claude/worktrees/x' && npm view pkg version", "npm view pkg version"],
+    ['cd "/tmp/a b"; cd sub && bun test', "bun test"],
+    ["cd /tmp", "cd /tmp"],
+    ["npm view pkg", "npm view pkg"],
+  ])("shows %p as %p", (command, shown) => {
+    expect(pane.shownCommand(command)).toBe(shown);
+  });
+});
+
+describe("shownOutput", () => {
+  it("drops the tool error tags", () => {
+    expect(pane.shownOutput("<tool_use_error>Exit code 1</tool_use_error>")).toBe("Exit code 1");
+  });
+});
+
+describe("tallyStep and tallyText", () => {
+  const call = (id: string, status: string, command: string, output = ""): Entry => ({ id, tool: "Bash", summary: command, status, output, startedAt: 0, command });
+
+  it("counts a probe that answered no apart from a real failure", () => {
+    const tally = pane.tallyStep([
+      call("a", "ok", "npm view pkg"),
+      call("b", "error", "test -f missing", "<tool_use_error>Exit code 1</tool_use_error>"),
+      call("c", "error", "bun run build", "<tool_use_error>Exit code 2</tool_use_error>"),
+    ]);
+    expect(tally).toEqual({ ok: 1, no: 1, failed: 1 });
+    expect(pane.tallyText(tally)).toBe(`1 ${pane.ICONS.ok} · 1 «no» · 1 ${pane.ICONS.error}`);
+  });
+
+  it("says nothing when every call went well", () => {
+    expect(pane.tallyText(pane.tallyStep([call("a", "ok", "ls")]))).toBe("");
   });
 });
