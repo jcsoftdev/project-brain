@@ -134,7 +134,7 @@ const openFiles = atom({ plugin: 'project-brain-activity', key: 'openFiles' } as
 const diffs = atom({ plugin: 'project-brain-activity', key: 'diffs' } as const, {} as Record<string, DiffPatch>, { shape: 'diffs-2' })
 const costUsd = atom({ plugin: 'project-brain-activity', key: 'costUsd' } as const, 0, { shape: 'cost-1' })
 const stepContext = atom({ plugin: 'project-brain-activity', key: 'stepContext' } as const, {} as Record<string, StepContext>, { shape: 'step-context-1' })
-export const agentUsage = atom({ plugin: 'project-brain-activity', key: 'agentUsage' } as const, {} as Record<string, AgentUsage>, { shape: 'agent-usage-1' })
+export const agentUsage = atom({ plugin: 'project-brain-activity', key: 'agentUsage' } as const, {} as Record<string, AgentUsage>, { shape: 'agent-usage-2' })
 const contextUsage = atom({ plugin: 'project-brain-activity', key: 'context' } as const, { window: 0 } as ContextUsage, { shape: 'context-2' })
 const agents = atom({ plugin: 'project-brain-activity', key: 'agents' } as const, [] as AgentRecord[], { shape: 'agents-1' })
 const pickedAgent = atom({ plugin: 'project-brain-activity', key: 'pickedAgent' } as const, '', { shape: 'picked-1' })
@@ -1144,6 +1144,8 @@ export type StepUsage = {
   output_tokens?: number | null
   cache_creation_input_tokens?: number | null
   cache_read_input_tokens?: number | null
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null
+  speed?: string | null
 }
 
 const rates = (input: number, cacheWrite: number, cacheRead: number, output: number): Rates => ({ input, cacheWrite, cacheRead, output })
@@ -1181,22 +1183,38 @@ export const priceOf = (modelId: string, promptTokens = 0): Rates | null => {
   return PRICES[label] ?? null
 }
 
-/** The estimated USD one model request cost; null when its model has no known price. */
-export const costOf = (usage: StepUsage, modelId: string): number | null => {
+/** One-hour cache writes cost twice the base input rate on every model. */
+const LONG_WRITE_FACTOR = 2
+
+/** Fast mode bills every token kind at twice the list rate, on the models that offer it. */
+const FAST_FACTOR = 2
+const FAST_PRICED: ReadonlySet<string> = new Set(['fable 5.2', 'opus 5.5', 'opus 5'])
+
+export type StepCost = { usd: number; outputUsd: number }
+
+/** The estimated USD one model request cost, and the part of it its output took; null when its model has no known price. */
+export const costParts = (usage: StepUsage, modelId: string): StepCost | null => {
   const input = tokenCount(usage.input_tokens)
   const cacheWrite = tokenCount(usage.cache_creation_input_tokens)
+  const longWrite = Math.min(cacheWrite, tokenCount(usage.cache_creation?.ephemeral_1h_input_tokens))
   const cacheRead = tokenCount(usage.cache_read_input_tokens)
   const price = priceOf(modelId, input + cacheWrite + cacheRead)
   if (price === null) return null
-  const perToken = price.input * input + price.cacheWrite * cacheWrite + price.cacheRead * cacheRead + price.output * tokenCount(usage.output_tokens)
-  return perToken / 1_000_000
+  const factor = (usage.speed === 'fast' && FAST_PRICED.has(modelLabel(modelId)) ? FAST_FACTOR : 1) / 1_000_000
+  const prompt = price.input * input + price.cacheWrite * (cacheWrite - longWrite) + price.input * LONG_WRITE_FACTOR * longWrite + price.cacheRead * cacheRead
+  const outputUsd = price.output * tokenCount(usage.output_tokens) * factor
+  return { usd: prompt * factor + outputUsd, outputUsd }
 }
+
+export const costOf = (usage: StepUsage, modelId: string): number | null => costParts(usage, modelId)?.usd ?? null
 
 /** Adds one model request to its loop's running total; a request without usage leaves the totals as they were. */
 export const addUsage = (all: Record<string, AgentUsage>, agentId: string, usage: StepUsage | undefined, modelId: string): Record<string, AgentUsage> => {
   if (!usage) return all
-  const before = all[agentId] ?? { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, usd: 0 }
-  const step = costOf(usage, modelId)
+  const before = all[agentId] ?? { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, usd: 0, outputUsd: 0 }
+  const step = costParts(usage, modelId)
+  const usd = before.usd === null || step === null ? null : before.usd + step.usd
+  const outputUsd = before.outputUsd === null || step === null ? null : before.outputUsd + step.outputUsd
   return {
     ...all,
     [agentId]: {
@@ -1204,7 +1222,8 @@ export const addUsage = (all: Record<string, AgentUsage>, agentId: string, usage
       output: before.output + tokenCount(usage.output_tokens),
       cacheWrite: before.cacheWrite + tokenCount(usage.cache_creation_input_tokens),
       cacheRead: before.cacheRead + tokenCount(usage.cache_read_input_tokens),
-      usd: before.usd === null || step === null ? null : before.usd + step,
+      usd,
+      outputUsd,
     },
   }
 }
@@ -1220,18 +1239,43 @@ export const estimatedUsd = (usd: number): string => {
 const USAGE_GAP = '   '
 const LABEL_ROOM = 12
 
+/** The share of a loop's estimated cost its own output took, as a whole percent; null without a price. */
+export const outputShare = (usage: AgentUsage): number | null =>
+  usage.usd === null || usage.outputUsd === null || usage.usd <= 0 ? null : Math.round((usage.outputUsd / usage.usd) * 100)
+
 /**
  * The usage text that goes before a row's right-hand `base` (its duration) in `width` columns, gap included:
- * `112k nuevos + 300k caché · ~$1.84 est.   `, then the plain total with the price, then the total alone, then nothing, as the room for a readable label runs out.
+ * `~$1.84 · 62% salida   `, then the price alone, then nothing; a loop without a price shows its token total instead.
  */
 export const usageRight = (usage: AgentUsage | undefined, base: string, width: number): string => {
   if (usage === undefined) return ''
   const total = totalTokens(usage)
   if (total <= 0) return ''
-  const tokens = `${compact(total)} tok`
-  const split = `${compact(total - usage.cacheRead)} nuevos + ${compact(usage.cacheRead)} caché`
-  const choices = usage.usd === null ? [split, tokens] : [`${split} · ${estimatedUsd(usage.usd)} est.`, `${tokens} · ${estimatedUsd(usage.usd)}`, tokens]
+  const share = outputShare(usage)
+  const choices = usage.usd === null
+    ? [`${compact(total)} tok`]
+    : [...(share === null ? [] : [`${estimatedUsd(usage.usd)} · ${share}% salida`]), estimatedUsd(usage.usd)]
   return choices.map(text => `${text}${USAGE_GAP}`).find(text => text.length + base.length + LABEL_ROOM + 8 <= width) ?? ''
+}
+
+/** Every token kind a loop spent, dearest per token first: what an agent row shows once opened. */
+export const usageBreakdown = (usage: AgentUsage): string => {
+  const kinds: Array<[string, number]> = [
+    ['salida', usage.output],
+    ['caché escrita', usage.cacheWrite],
+    ['entrada', usage.input],
+    ['caché leída', usage.cacheRead],
+  ]
+  return kinds
+    .filter(([, count]) => count > 0)
+    .map(([name, count]) => `${name} ${compact(count)}`)
+    .join(' · ')
+}
+
+/** The summed estimate of the loops listed; null when none of them has a price. */
+export const summedUsd = (usages: Array<AgentUsage | undefined>): number | null => {
+  const priced = usages.flatMap(one => (one?.usd === null || one?.usd === undefined ? [] : [one.usd]))
+  return priced.length === 0 ? null : priced.reduce((sum, usd) => sum + usd, 0)
 }
 
 export const mergeAgent = (list: AgentRecord[], record: AgentRecord): AgentRecord[] => {

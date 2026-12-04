@@ -87,7 +87,7 @@ export type ContextUsage = { tokens?: number; window: number; percent?: number }
 export type StepContext = { tokens: number; model: string }
 
 /** What one loop has spent across its model requests; `usd` turns null for good once a step's model has no known price. */
-export type AgentUsage = { input: number; output: number; cacheWrite: number; cacheRead: number; usd: number | null }
+export type AgentUsage = { input: number; output: number; cacheWrite: number; cacheRead: number; usd: number | null; outputUsd: number | null }
 
 export type SessionIdentityLine = { account: string; sessionId: string; folder: string }
 
