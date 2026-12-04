@@ -165,4 +165,25 @@ describe("installGitHook", () => {
       expect(mode).toBe(0o755);
     });
   });
+
+  it("installs a post-merge hook that sweeps merged worktrees from the main checkout only", async () => {
+    const { installGitHook } = await import("../../src/hooks/git.js");
+    await installGitHook(tempDir);
+    await installGitHook(tempDir);
+
+    const content = await readFile(join(hooksDir, "post-merge"), "utf-8");
+    expect(content).toContain('[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]');
+    expect(content).toContain("project-brain worktree sweep --yes --quiet");
+    expect(content.match(/project-brain worktree sweep/g)).toHaveLength(1);
+  });
+
+  it("keeps an existing post-merge hook and appends the sweep", async () => {
+    await writeFile(join(hooksDir, "post-merge"), "#!/bin/sh\necho mine\n");
+    const { installMergeSweepHook } = await import("../../src/hooks/git.js");
+    await installMergeSweepHook(tempDir);
+
+    const content = await readFile(join(hooksDir, "post-merge"), "utf-8");
+    expect(content).toContain("echo mine");
+    expect(content).toContain("project-brain worktree sweep");
+  });
 });

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import {
   assessFinish,
   createWorktree,
+  isDisplayLock,
   finishWorktree,
   parseWorktreeList,
   pickTarget,
@@ -90,6 +91,17 @@ describe("lsofHolders", () => {
   });
 });
 
+describe("isDisplayLock", () => {
+  it.each([
+    ['{"owner":"supacode","version":"0.11.9"}', true],
+    ['{"owner":"someone"}', false],
+    ["claude agent agent-a1 (pid 42)", false],
+    [null, false],
+  ])("reads %p as %p", (reason, expected) => {
+    expect(isDisplayLock(reason)).toBe(expected);
+  });
+});
+
 describe("parseWorktreeList", () => {
   it("marks the first entry as main and reads branch, lock and prunable", () => {
     const out = [
@@ -98,6 +110,7 @@ describe("parseWorktreeList", () => {
       "worktree /elsewhere\nHEAD 123\ndetached\nprunable gone",
     ].join("\n\n");
     const list = parseWorktreeList(out);
+    expect(parseWorktreeList('worktree /r/w\nHEAD a\nbranch refs/heads/w\nlocked "{\\"owner\\":\\"supacode\\"}"')[0]?.lockReason).toBe('{"owner":"supacode"}');
     expect(list.map((e) => [e.isMain, e.branch, e.locked, e.prunable])).toEqual([
       [true, "main", false, false],
       [false, "worktree/a", true, false],
@@ -373,6 +386,49 @@ describe("worktree lifecycle against real git repos", () => {
       expect(out.removed).toBe(true);
       expect(out.branchDeleted).toBe(false);
       expect(git(repo, "branch", "--list", "worktree/guarded")).not.toBe("");
+    });
+
+    it("removes a worktree Supacode locked for display, with nested node_modules symlinks", async () => {
+      const path = await newWorktree("supa");
+      mergeIntoMain("worktree/supa");
+      const target = join(dir, "shared-nm");
+      await mkdir(target);
+      await mkdir(join(path, "packages", "copy"), { recursive: true });
+      await symlink(target, join(path, "node_modules"));
+      await symlink(target, join(path, "packages", "copy", "node_modules"));
+      git(repo, "worktree", "lock", "--reason", '{"owner":"supacode","version":"0.11.9"}', path);
+
+      const out = await finish(path, true);
+
+      expect(out).toMatchObject({ finished: true, removed: true });
+      expect(existsSync(path)).toBe(false);
+      expect(existsSync(target)).toBe(true);
+    });
+
+    it("keeps a fresh worktree with no commits even after the default branch moves on", async () => {
+      deps.now = () => Date.now();
+      const path = await newWorktree("fresh", false);
+      await writeFile(join(repo, "later.txt"), "later\n");
+      git(repo, "add", "later.txt");
+      git(repo, "commit", "-q", "-m", "later");
+
+      const out = await finish(path, true);
+
+      expect(out.finished).toBe(false);
+      expect(out.reasons).toContain("no commits on the branch yet and the worktree is under an hour old");
+      expect(existsSync(path)).toBe(true);
+    });
+
+    it("keeps a worktree locked by anything other than a display lock", async () => {
+      const path = await newWorktree("held");
+      mergeIntoMain("worktree/held");
+      git(repo, "worktree", "lock", "--reason", "claude agent agent-a1 (pid 42)", path);
+
+      const out = await finish(path, true);
+
+      expect(out.finished).toBe(false);
+      expect(out.reasons).toContain("the worktree is locked");
+      expect(existsSync(path)).toBe(true);
     });
 
     it("never touches the default branch", async () => {

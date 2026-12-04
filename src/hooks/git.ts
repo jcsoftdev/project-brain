@@ -29,12 +29,31 @@ function upgradeHookBlock(content: string): string {
   return content.replace(pattern, `${HOOK_MARKER}\n${HOOK_LINE}`);
 }
 
+const SWEEP_MARKER = "# project-brain: sweep merged worktrees";
+const SWEEP_LINE =
+  '[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && { project-brain worktree sweep --yes --quiet; } > .project-brain/sweep.log 2>&1 &';
+
+export async function installMergeSweepHook(repoRoot: string): Promise<void> {
+  const hookPath = join(repoRoot, ".git", "hooks", "post-merge");
+  let existing = "";
+  try {
+    existing = await readFile(hookPath, "utf-8");
+  } catch {
+    existing = "";
+  }
+  if (existing.includes(SWEEP_MARKER)) return;
+  const block = `${SWEEP_MARKER}\n${SWEEP_LINE}\n`;
+  await writeFile(hookPath, existing ? `${existing.replace(/\n*$/, "\n")}\n${block}` : `#!/bin/sh\n${block}`);
+  await chmod(hookPath, 0o755);
+}
+
 /**
  * Installs (or appends) a post-commit hook that triggers an incremental sync
  * in the background. Idempotent: a hook already carrying our marker is
  * upgraded in place to the current command line rather than duplicated.
  */
 export async function installGitHook(repoRoot: string): Promise<void> {
+  await installMergeSweepHook(repoRoot);
   const hookPath = join(repoRoot, ".git", "hooks", "post-commit");
 
   let existing = "";
