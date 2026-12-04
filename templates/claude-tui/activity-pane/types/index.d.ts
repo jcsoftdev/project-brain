@@ -187,6 +187,7 @@ declare module 'claude-code' {
       // feat:agents:end
       // feat:context:start
       contextBreakdown: Shaped<{ rows: { name: string; tokens: number; kind: 'used' | 'free' | 'buffer' }[]; window: number; total: number; autoCompactAt?: number; at: number }>
+      skillListing: Shaped<{ chars: number }>
       contextCompactions: Shaped<{ count: number; lastAt: number; before?: number; after?: number }>
       contextLive: Shaped<{ tokens?: number; window: number; percent?: number }>
       // feat:context:end

@@ -18,12 +18,16 @@ export type ContextBreakdownState = {
   at: number
 }
 
+/** What the main loop's skill listings put in the window since the last compaction, after every rewrite. */
+export type SkillListingSent = { chars: number }
+
 /** Compactions of the main conversation this session. */
 export type CompactionRecord = { count: number; lastAt: number; before?: number; after?: number }
 
 export type ContextPart = {
   breakdown: ContextBreakdownState
   compactions: CompactionRecord
+  skillListing?: SkillListingSent
   /** The session's live figures, measured against the model's window. */
   usage: { tokens?: number; window: number; percent?: number }
   now: number
@@ -44,6 +48,7 @@ const EMPTY_LIVE: ContextPart['usage'] = { window: 0 }
 
 const breakdownAtom = atom({ plugin: 'project-brain-activity', key: 'contextBreakdown' } as const, EMPTY_BREAKDOWN, { shape: 'context-breakdown-1' })
 const compactionsAtom = atom({ plugin: 'project-brain-activity', key: 'contextCompactions' } as const, EMPTY_COMPACTIONS, { shape: 'context-compactions-1' })
+const skillListingAtom = atom({ plugin: 'project-brain-activity', key: 'skillListing' } as const, { chars: 0 } as SkillListingSent, { shape: 'skill-listing-1' })
 const liveAtom = atom({ plugin: 'project-brain-activity', key: 'contextLive' } as const, EMPTY_LIVE, { shape: 'context-live-1' })
 
 const LABELS: Record<string, string> = {
@@ -55,6 +60,28 @@ const LABELS: Record<string, string> = {
   Skills: 'Skills',
   'Free space': 'Libre',
   'Autocompact buffer': 'Reserva de compactación',
+}
+
+const SKILLS_ROW = 'Skills'
+const CHARS_PER_TOKEN = 4
+
+/**
+ * The engine sizes its Skills row from every skill's frontmatter, as if the whole listing went out, and
+ * reconciles Messages to the measured total: a listing a hook shortened leaves Skills too high and Messages
+ * as low. The rows with what was sent: Skills at the listings' real size, the rest back on Messages, the total
+ * unchanged. Rows come back as they were until a listing was seen or when it was not shortened.
+ */
+export const withSentSkills = (rows: ContextRowRecord[], sent: SkillListingSent | undefined): { rows: ContextRowRecord[]; unfiltered?: number } => {
+  const skills = rows.find(row => row.name === SKILLS_ROW)
+  const messages = rows.find(row => row.name === 'Messages')
+  if (sent === undefined || sent.chars <= 0 || skills === undefined || messages === undefined) return { rows }
+  const real = Math.ceil(sent.chars / CHARS_PER_TOKEN)
+  const moved = skills.tokens - real
+  if (moved <= 0) return { rows }
+  return {
+    rows: rows.map(row => (row === skills ? { ...row, tokens: real } : row === messages ? { ...row, tokens: row.tokens + moved } : row)),
+    unfiltered: skills.tokens,
+  }
 }
 
 // A reload resets these: it only costs one extra breakdown read.
@@ -145,6 +172,7 @@ export const rowsContext = (
 ): Row[] => {
   const width = Math.max(1, ctx.width)
   const { breakdown, compactions } = part
+  const sent = withSentSkills(breakdown.rows, part.skillListing)
   const percent = livePercent(part)
   const headParts = ['Contexto']
   if (breakdown.window > 0) headParts.push(`${compact(breakdown.total)} / ${compact(breakdown.window)}`)
@@ -164,14 +192,15 @@ export const rowsContext = (
     body.push(line('ctxb-empty', '  Desglose aún sin medir', { dim: true }))
   } else {
     const ordered = [
-      ...breakdown.rows.filter(row => row.kind === 'used'),
-      ...breakdown.rows.filter(row => row.kind === 'free'),
-      ...breakdown.rows.filter(row => row.kind === 'buffer'),
+      ...sent.rows.filter(row => row.kind === 'used'),
+      ...sent.rows.filter(row => row.kind === 'free'),
+      ...sent.rows.filter(row => row.kind === 'buffer'),
     ]
     const layout = breakdownLayout(width)
     ordered.forEach((row, index) => {
       const share = (row.tokens / breakdown.window) * 100
-      const name = fit(contextLabelOf(row.name), layout.nameWidth).padEnd(layout.nameWidth)
+      const shown = row.name === SKILLS_ROW && sent.unfiltered !== undefined ? `Skills (sin filtro ${compact(sent.unfiltered)})` : contextLabelOf(row.name)
+      const name = fit(shown, layout.nameWidth).padEnd(layout.nameWidth)
       const tokens = compact(row.tokens).padStart(layout.hasPercent ? 6 : 5)
       const percent = layout.hasPercent ? ` ${`${Math.round(share)} %`.padStart(5)}` : ''
       const figures = `${tokens}${percent}${layout.hasBar ? ' ' : ''}`
@@ -215,13 +244,14 @@ export const liveOf = (usage: SessionContextUsage): ContextPart['usage'] => {
 
 /** Atoms only: the live figures arrive through `session.measure` and the refreshes below, never from a draw. */
 export async function readContext($: Api): Promise<ContextPart> {
-  const [breakdown, compactions, usage, now] = await Promise.all([
+  const [breakdown, compactions, usage, now, skillListing] = await Promise.all([
     read($, breakdownAtom).catch(() => EMPTY_BREAKDOWN),
     read($, compactionsAtom).catch(() => EMPTY_COMPACTIONS),
     read($, liveAtom).catch(() => EMPTY_LIVE),
     $.clock.now().catch(() => 0),
+    read($, skillListingAtom).catch(() => ({ chars: 0 })),
   ])
-  return { breakdown, compactions, usage, now }
+  return { breakdown, compactions, usage, now, skillListing }
 }
 
 /** `session.measure` pushes what `$.session.usage()` would answer: kept so a draw never asks. */
@@ -254,6 +284,13 @@ export async function contextKick($: Api): Promise<void> {
 }
 
 export const registerContext = (on: On): void => {
+  on('prompt.attachment', { type: 'skill_listing' }, async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId !== undefined) return result
+    const chars = (result?.text ?? '').length
+    await update($, skillListingAtom, before => ({ chars: before.chars + chars })).catch(() => undefined)
+    return result
+  })
 
 
   on('session.compact', async ($, e, next) => {
@@ -262,6 +299,7 @@ export const registerContext = (on: On): void => {
     try {
       const at = await $.clock.now()
       await update($, compactionsAtom, record => recordCompaction(record, result, e.trigger, at))
+      if (result.skip === undefined && e.trigger !== 'precompute') await update($, skillListingAtom, () => ({ chars: 0 }))
       if (result.skip === undefined && e.trigger !== 'precompute') void refreshContext($ as Api, true).catch(() => undefined)
     } catch {
       // Bookkeeping only: the compaction stands either way.
