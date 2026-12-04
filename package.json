@@ -1,6 +1,6 @@
 {
   "name": "project-brain",
-  "version": "0.49.5",
+  "version": "0.49.6",
   "type": "module",
   "description": "Local-first context layer for AI coding assistants: codebase memory, project knowledge, and session guardrails over MCP.",
   "author": "jcsoftdev",
