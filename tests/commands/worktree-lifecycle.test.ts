@@ -405,6 +405,20 @@ describe("worktree lifecycle against real git repos", () => {
       expect(existsSync(target)).toBe(true);
     });
 
+    it("keeps a fresh worktree with no commits even after the default branch moves on", async () => {
+      deps.now = () => Date.now();
+      const path = await newWorktree("fresh", false);
+      await writeFile(join(repo, "later.txt"), "later\n");
+      git(repo, "add", "later.txt");
+      git(repo, "commit", "-q", "-m", "later");
+
+      const out = await finish(path, true);
+
+      expect(out.finished).toBe(false);
+      expect(out.reasons).toContain("no commits on the branch yet and the worktree is under an hour old");
+      expect(existsSync(path)).toBe(true);
+    });
+
     it("keeps a worktree locked by anything other than a display lock", async () => {
       const path = await newWorktree("held");
       mergeIntoMain("worktree/held");

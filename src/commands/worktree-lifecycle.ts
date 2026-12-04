@@ -248,7 +248,10 @@ export function gatherFacts(
     if (results.includes(0)) merged = true;
     else if (results.every((s) => s === 1)) merged = false;
     const tip = git(deps, mainRoot, ["rev-parse", entry.branch]).out;
-    tipIsDefaultTip = mergeTargets(defaultBranch).some((t) => git(deps, mainRoot, ["rev-parse", t]).out === tip && tip !== "");
+    const tipMatches = mergeTargets(defaultBranch).some((t) => git(deps, mainRoot, ["rev-parse", t]).out === tip && tip !== "");
+    const reflog = git(deps, mainRoot, ["log", "-g", "--format=%H", `refs/heads/${entry.branch}`]);
+    const neverCommitted = reflog.ok && reflog.out !== "" && reflog.out.split("\n").length === 1;
+    tipIsDefaultTip = tipMatches || neverCommitted;
   }
 
   let ageMs: number | null = null;
@@ -321,17 +324,32 @@ export async function finishWorktree(
   };
   if (!finished || !apply) return outcome;
 
-  const links = facts.nodeModulesLinks.map((relative) => {
-    const link = join(entry.path, relative);
-    const target = readlinkSync(link);
-    unlinkSync(link);
-    return { link, target };
-  });
+  const links: { link: string; target: string }[] = [];
+  const restore = () => {
+    for (const { link, target } of links) {
+      try {
+        symlinkSync(target, link);
+      } catch {
+        continue;
+      }
+    }
+  };
+  try {
+    for (const relative of facts.nodeModulesLinks) {
+      const link = join(entry.path, relative);
+      const target = readlinkSync(link);
+      unlinkSync(link);
+      links.push({ link, target });
+    }
+  } catch (error) {
+    restore();
+    return { ...outcome, error: `could not set aside a node_modules link: ${(error as Error).message}` };
+  }
   if (facts.displayLock) git(deps, ctx.mainRoot, ["worktree", "unlock", entry.path]);
 
   const removal = git(deps, ctx.mainRoot, ["worktree", "remove", entry.path]);
   if (!removal.ok) {
-    for (const { link, target } of links) symlinkSync(target, link);
+    restore();
     if (facts.displayLock) git(deps, ctx.mainRoot, ["worktree", "lock", "--reason", entry.lockReason ?? "", entry.path]);
     return { ...outcome, error: removal.err || "git worktree remove failed" };
   }

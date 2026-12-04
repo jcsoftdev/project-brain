@@ -31,7 +31,7 @@ function upgradeHookBlock(content: string): string {
 
 const SWEEP_MARKER = "# project-brain: sweep merged worktrees";
 const SWEEP_LINE =
-  '[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && { project-brain worktree sweep --yes --branches --quiet; } > .project-brain/sweep.log 2>&1 &';
+  '[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && { project-brain worktree sweep --yes --quiet; } > .project-brain/sweep.log 2>&1 &';
 
 export async function installMergeSweepHook(repoRoot: string): Promise<void> {
   const hookPath = join(repoRoot, ".git", "hooks", "post-merge");

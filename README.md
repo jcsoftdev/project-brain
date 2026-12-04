@@ -446,7 +446,7 @@ A worktree is finished when it is not the main checkout, its branch is merged in
 
 `setup` adds a default-on `SessionEnd` hook (`hooks:worktree-sweep`) that runs `worktree sweep --yes --quiet` and prints a line only when it removed something. Untick it in `setup`, or use `--without=hooks:worktree-sweep`, to opt out.
 
-`init` also writes a git `post-merge` hook that runs `worktree sweep --yes --branches --quiet` in the background, output in `.project-brain/sweep.log`, so a local merge, or a `git pull` that brings in a merged PR, cleans up at once. It runs only from the main checkout, never from inside a linked worktree.
+`init` also writes a git `post-merge` hook that runs `worktree sweep --yes --quiet` in the background, output in `.project-brain/sweep.log`, so a local merge, or a `git pull` that brings in a merged PR, cleans up at once. It runs only from the main checkout, never from inside a linked worktree.
 
 #### Disk maintenance
 

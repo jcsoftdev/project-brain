@@ -173,7 +173,7 @@ describe("installGitHook", () => {
 
     const content = await readFile(join(hooksDir, "post-merge"), "utf-8");
     expect(content).toContain('[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]');
-    expect(content).toContain("project-brain worktree sweep --yes --branches --quiet");
+    expect(content).toContain("project-brain worktree sweep --yes --quiet");
     expect(content.match(/project-brain worktree sweep/g)).toHaveLength(1);
   });
 
