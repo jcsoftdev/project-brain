@@ -30,8 +30,20 @@ export interface WorktreeEntry {
   branch: string | null;
   isMain: boolean;
   locked: boolean;
+  lockReason?: string | null;
   /** git says the directory is gone; `git worktree prune` owns that, not us. */
   prunable: boolean;
+}
+
+const DISPLAY_LOCK_OWNERS: ReadonlySet<string> = new Set(["supacode"]);
+
+export function isDisplayLock(reason: string | null | undefined): boolean {
+  try {
+    const parsed: unknown = JSON.parse(reason ?? "");
+    return typeof parsed === "object" && parsed !== null && DISPLAY_LOCK_OWNERS.has(String((parsed as { owner?: unknown }).owner));
+  } catch {
+    return false;
+  }
 }
 
 /** Everything `assessFinish` decides from. Gathered by {@link gatherFacts}, never computed inside the rule. */
@@ -146,6 +158,15 @@ function git(deps: LifecycleDeps, cwd: string, args: string[]): { ok: boolean; s
   return { ok: r.status === 0, status: r.status, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 
+const unquoted = (raw: string): string => {
+  if (!raw.startsWith('"')) return raw;
+  try {
+    return String(JSON.parse(raw));
+  } catch {
+    return raw;
+  }
+};
+
 export function parseWorktreeList(porcelain: string): WorktreeEntry[] {
   return porcelain
     .split(/\n\n+/)
@@ -161,6 +182,7 @@ export function parseWorktreeList(porcelain: string): WorktreeEntry[] {
         branch: branchRef ? branchRef.replace(/^refs\/heads\//, "") : null,
         isMain: i === 0,
         locked: field("locked") !== undefined,
+        lockReason: unquoted(field("locked")?.slice("locked".length).trim() ?? "") || null,
         prunable: field("prunable") !== undefined,
       };
     });
@@ -185,26 +207,29 @@ export function mergeTargets(defaultBranch: string): string[] {
   return local === defaultBranch ? [defaultBranch] : [defaultBranch, local];
 }
 
-/** Status lines that are work. A lone untracked `node_modules` symlink is the known leftover of isolation worktrees. */
-function dirtyLines(deps: LifecycleDeps, path: string): { dirty: string[]; nodeModulesSymlink: boolean } {
+/** Status lines that are work. Untracked `node_modules` symlinks are the known leftover of isolation worktrees. */
+function dirtyLines(deps: LifecycleDeps, path: string): { dirty: string[]; nodeModulesLinks: string[] } {
   const r = git(deps, path, ["status", "--porcelain=v1", "-uall", "--ignore-submodules=none"]);
-  if (!r.ok) return { dirty: [`git status failed: ${r.err}`], nodeModulesSymlink: false };
+  if (!r.ok) return { dirty: [`git status failed: ${r.err}`], nodeModulesLinks: [] };
   return workLines(r.out, path);
 }
 
-/** Porcelain output minus the lone untracked `node_modules` symlink, which is the isolation leftover rather than work. */
-export function workLines(porcelain: string, path: string): { dirty: string[]; nodeModulesSymlink: boolean } {
+/** Porcelain output minus untracked `node_modules` symlinks at any depth, which are isolation leftovers rather than work. */
+export function workLines(porcelain: string, path: string): { dirty: string[]; nodeModulesLinks: string[] } {
   const lines = porcelain.split("\n").filter(Boolean);
-  const link = join(path, "node_modules");
-  const isLink = (() => {
+  const isLink = (relative: string): boolean => {
     try {
-      return lstatSync(link).isSymbolicLink();
+      return lstatSync(join(path, relative)).isSymbolicLink();
     } catch {
       return false;
     }
-  })();
-  const tolerated: string[] = isLink ? lines.filter((l) => l === "?? node_modules") : [];
-  return { dirty: lines.filter((l) => !tolerated.includes(l)), nodeModulesSymlink: tolerated.length > 0 };
+  };
+  const linkOf = (line: string): string | null => {
+    const relative = line.startsWith("?? ") ? line.slice(3).replace(/\/$/, "") : null;
+    return relative !== null && (relative === "node_modules" || relative.endsWith("/node_modules")) && isLink(relative) ? relative : null;
+  };
+  const links = lines.map(linkOf);
+  return { dirty: lines.filter((_, i) => links[i] === null), nodeModulesLinks: links.filter((one): one is string => one !== null) };
 }
 
 export function gatherFacts(
@@ -212,7 +237,7 @@ export function gatherFacts(
   defaultBranch: string | null,
   mainRoot: string,
   deps: LifecycleDeps
-): FinishFacts & { nodeModulesSymlink: boolean } {
+): FinishFacts & { nodeModulesLinks: string[]; displayLock: boolean } {
   let merged: boolean | null = null;
   let tipIsDefaultTip = false;
   if (entry.branch && defaultBranch) {
@@ -234,13 +259,14 @@ export function gatherFacts(
   }
 
   const exists = existsSync(entry.path);
-  const { dirty, nodeModulesSymlink } = exists ? dirtyLines(deps, entry.path) : { dirty: [], nodeModulesSymlink: false };
+  const { dirty, nodeModulesLinks } = exists ? dirtyLines(deps, entry.path) : { dirty: [], nodeModulesLinks: [] };
+  const displayLock = entry.locked && isDisplayLock(entry.lockReason);
 
   return {
     isMain: entry.isMain,
     branch: entry.branch,
     defaultBranch,
-    locked: entry.locked,
+    locked: entry.locked && !displayLock,
     prunable: entry.prunable,
     merged,
     tipIsDefaultTip,
@@ -248,7 +274,8 @@ export function gatherFacts(
     dirty,
     holders: exists ? deps.holders(entry.path) : [],
     cwdInside: isInside(deps.cwd, entry.path),
-    nodeModulesSymlink,
+    nodeModulesLinks,
+    displayLock,
   };
 }
 
@@ -294,16 +321,18 @@ export async function finishWorktree(
   };
   if (!finished || !apply) return outcome;
 
-  const link = join(entry.path, "node_modules");
-  let linkTarget: string | null = null;
-  if (facts.nodeModulesSymlink) {
-    linkTarget = readlinkSync(link);
+  const links = facts.nodeModulesLinks.map((relative) => {
+    const link = join(entry.path, relative);
+    const target = readlinkSync(link);
     unlinkSync(link);
-  }
+    return { link, target };
+  });
+  if (facts.displayLock) git(deps, ctx.mainRoot, ["worktree", "unlock", entry.path]);
 
   const removal = git(deps, ctx.mainRoot, ["worktree", "remove", entry.path]);
   if (!removal.ok) {
-    if (linkTarget !== null) symlinkSync(linkTarget, link);
+    for (const { link, target } of links) symlinkSync(target, link);
+    if (facts.displayLock) git(deps, ctx.mainRoot, ["worktree", "lock", "--reason", entry.lockReason ?? "", entry.path]);
     return { ...outcome, error: removal.err || "git worktree remove failed" };
   }
   outcome.removed = true;

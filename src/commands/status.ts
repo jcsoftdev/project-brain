@@ -9,7 +9,7 @@ import type { StaleServer } from "../hooks/session-versions.js";
 import { readRegistry } from "../store/project-registry.js";
 import { resolveDefaultBranch } from "./worktree.js";
 import {
-  assessFinish,
+  assessFinish, isDisplayLock,
   holdersIn,
   isInside,
   mergeTargets,
@@ -280,7 +280,7 @@ async function collectProject(id: string, root: string, deps: StatusDeps, holder
     linked.map(async (entry) => {
       const exists = existsSync(entry.path);
       const porcelain = exists ? await g(["status", "--porcelain=v1", "-uall", "--ignore-submodules=none"], entry.path) : { ok: true, out: "" };
-      const work = porcelain.ok ? workLines(porcelain.out, entry.path) : { dirty: ["git status failed"], nodeModulesSymlink: false };
+      const work = porcelain.ok ? workLines(porcelain.out, entry.path) : { dirty: ["git status failed"], nodeModulesLinks: [] as string[] };
       let ageMs: number | null = null;
       try {
         ageMs = deps.now() - statSync(join(entry.path, ".git")).birthtimeMs;
@@ -292,7 +292,7 @@ async function collectProject(id: string, root: string, deps: StatusDeps, holder
         isMain: false,
         branch: entry.branch,
         defaultBranch,
-        locked: entry.locked,
+        locked: entry.locked && !isDisplayLock(entry.lockReason),
         prunable: entry.prunable,
         merged: branchMerged,
         tipIsDefaultTip: entry.branch !== null && tips.has(tipBySha.get(entry.branch) ?? ""),
@@ -301,17 +301,21 @@ async function collectProject(id: string, root: string, deps: StatusDeps, holder
         holders: exists ? holdersOf(entry.path) : [],
         cwdInside: isInside(deps.cwd, entry.path),
       });
-      return { entry, finished: verdict.finished, nodeModulesSymlink: work.nodeModulesSymlink };
+      return { entry, finished: verdict.finished, nodeModulesLinks: work.nodeModulesLinks, displayLock: entry.locked && isDisplayLock(entry.lockReason) };
     })
   );
   const removable: RemovableWorktree[] = facts
     .filter((f) => f.finished)
-    .map(({ entry, nodeModulesSymlink }) => {
-      const remove = `${at} worktree remove ${shellPath(entry.path)}`;
+    .map(({ entry, nodeModulesLinks, displayLock }) => {
+      const steps = [
+        ...nodeModulesLinks.map((relative) => `rm ${shellPath(join(entry.path, relative))}`),
+        ...(displayLock ? [`${at} worktree unlock ${shellPath(entry.path)}`] : []),
+        `${at} worktree remove ${shellPath(entry.path)}`,
+      ];
       return {
         path: entry.path,
         branch: entry.branch!,
-        command: nodeModulesSymlink ? `rm ${shellPath(join(entry.path, "node_modules"))} && ${remove}` : remove,
+        command: steps.join(" && "),
       };
     });
 
