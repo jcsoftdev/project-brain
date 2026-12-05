@@ -100,7 +100,7 @@ async function create(args: string[], deps: LifecycleDeps): Promise<void> {
     return;
   }
   const skipIndex = args.includes("--skip-index");
-  const { path, branch, status, dependencies } = await createWorktree(deps, {
+  const { path, branch, base, fastForwarded, status, dependencies } = await createWorktree(deps, {
     name,
     base: flagValue(args, "--base"),
     branch: flagValue(args, "--branch"),
@@ -112,7 +112,8 @@ async function create(args: string[], deps: LifecycleDeps): Promise<void> {
       clear();
     },
   });
-  console.log(`Created ${path} on branch ${branch}`);
+  console.log(`Created ${path} on branch ${branch} from ${base}`);
+  if (fastForwarded) console.log(`${base} fast-forwarded to ${fastForwarded} first`);
   console.log(dependencies.note);
   console.log(`projectId  ${status.projectId}`);
   console.log(`port-registry pair: project="${status.project}" worktree="${status.worktree}"`);

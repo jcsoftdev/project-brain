@@ -452,6 +452,10 @@ export interface CreateOptions {
 export interface CreateResult {
   path: string;
   branch: string;
+  /** The ref the branch started from: --base, else the local default branch, else HEAD. */
+  base: string;
+  /** Set when the local default branch was fast-forwarded to its remote before the branch started. */
+  fastForwarded?: string;
   status: WorktreeStatus;
   dependencies: DependencyOutcome;
 }
@@ -475,14 +479,35 @@ export async function createWorktree(deps: LifecycleDeps, options: CreateOptions
 
   excludeLocally(deps, repo.mainRoot, [`${WORKTREES_DIR.split(sep).join("/")}/`, ...INIT_ARTIFACTS]);
 
-  const add = git(deps, repo.mainRoot, ["worktree", "add", path, "-b", branch, ...(options.base ? [options.base] : [])]);
+  const start = options.base ? { base: options.base } : localDefaultBase(deps, repo.mainRoot, repo.entries);
+  const add = git(deps, repo.mainRoot, ["worktree", "add", path, "-b", branch, start.base]);
   if (!add.ok) throw new Error(add.err || "git worktree add failed");
 
   const dependencies = cloneDependencies(repo.mainRoot, path, deps.spawn, process.platform, deps.cloneTree);
   if (dependencies.cloned) excludeLocally(deps, repo.mainRoot, dependencies.folders.map((folder) => `/${folder}/`));
 
   await options.init(safeRealpath(path));
-  return { path: safeRealpath(path), branch, status: await worktreeStatus(path, deps.spawn), dependencies };
+  return { path: safeRealpath(path), branch, ...start, status: await worktreeStatus(path, deps.spawn), dependencies };
+}
+
+/**
+ * Where a new branch starts when no --base is given: the local default branch, never whatever the
+ * main checkout has out. When that branch is strictly behind its remote and no worktree has it out,
+ * it is fast-forwarded to the remote first, from the last fetch, so the new work starts current.
+ */
+export function localDefaultBase(deps: LifecycleDeps, mainRoot: string, entries: WorktreeEntry[]): { base: string; fastForwarded?: string } {
+  const resolved = resolveDefaultBranch(mainRoot, deps.spawn);
+  if (resolved === null) return { base: "HEAD" };
+  const local = resolved.replace(/^origin\//, "");
+  if (!git(deps, mainRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${local}`]).ok) return { base: resolved };
+  if (local === resolved) return { base: local };
+  const checkedOut = entries.some((entry) => entry.branch === local);
+  const localTip = git(deps, mainRoot, ["rev-parse", local]).out;
+  const remoteTip = git(deps, mainRoot, ["rev-parse", resolved]).out;
+  const behind = localTip !== remoteTip && git(deps, mainRoot, ["merge-base", "--is-ancestor", local, resolved]).ok;
+  if (!behind || checkedOut) return { base: local };
+  const moved = git(deps, mainRoot, ["update-ref", "-m", `project-brain: fast-forward to ${resolved}`, `refs/heads/${local}`, remoteTip, localTip]).ok;
+  return moved ? { base: local, fastForwarded: resolved } : { base: local };
 }
 
 /**

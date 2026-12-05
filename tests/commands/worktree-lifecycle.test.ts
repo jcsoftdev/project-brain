@@ -203,6 +203,38 @@ describe("worktree lifecycle against real git repos", () => {
       expect(git(path, "status", "--porcelain")).toBe("?? notes.md");
     });
 
+    it("starts from the local default branch, not from what the main checkout has out", async () => {
+      git(repo, "checkout", "-q", "-b", "feature/old");
+      await writeFile(join(repo, "old.txt"), "old\n");
+      git(repo, "add", "old.txt");
+      git(repo, "commit", "-q", "-m", "old work");
+      const result = await createWorktree(deps, { name: "fresh", init: async () => {} });
+      expect(result.base).toBe("main");
+      expect(git(result.path, "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "main"));
+      expect(existsSync(join(result.path, "old.txt"))).toBe(false);
+    });
+
+    it("fast-forwards a local default branch that is behind its remote, unless a checkout has it out", async () => {
+      const behind = git(repo, "rev-parse", "main");
+      await writeFile(join(repo, "up.txt"), "up\n");
+      git(repo, "add", "up.txt");
+      git(repo, "commit", "-q", "-m", "upstream");
+      const ahead = git(repo, "rev-parse", "HEAD");
+      git(repo, "update-ref", "refs/remotes/origin/main", ahead);
+      git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+      git(repo, "reset", "-q", "--hard", behind);
+
+      const kept = await createWorktree(deps, { name: "while-out", init: async () => {} });
+      expect(kept.fastForwarded).toBeUndefined();
+      expect(git(repo, "rev-parse", "main")).toBe(behind);
+
+      git(repo, "checkout", "-q", "-b", "elsewhere");
+      const moved = await createWorktree(deps, { name: "after-ff", init: async () => {} });
+      expect(moved).toMatchObject({ base: "main", fastForwarded: "origin/main" });
+      expect(git(repo, "rev-parse", "main")).toBe(ahead);
+      expect(git(moved.path, "rev-parse", "HEAD")).toBe(ahead);
+    });
+
     it("honours --base and --branch", async () => {
       await writeFile(join(repo, "b.txt"), "b\n");
       git(repo, "add", "b.txt");

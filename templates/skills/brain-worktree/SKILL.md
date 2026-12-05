@@ -86,7 +86,7 @@ worktree nobody indexed. The two halves drift apart and nothing errors.
    a read-only task. Ask before creating one unless the user already said to.
 3. Create it with `project-brain worktree create <name> [--base <ref>]`. It puts the
    worktree at `<repo>/.claude/worktrees/<name>` on branch `worktree/<name>` (`--branch`
-   to choose another), refuses an existing path or branch, runs the same `init` as step 4
+   to choose another), started from the local default branch unless `--base` says otherwise, refuses an existing path or branch, runs the same `init` as step 4
    and prints the path plus the `port_acquire` pair. Keep worktrees inside `.claude/`: one
    place to look, one place the sweep cleans. A harness-native tool (`EnterWorktree`) is
    fine when the harness must own the worktree; `finish` and `sweep` handle those too.
