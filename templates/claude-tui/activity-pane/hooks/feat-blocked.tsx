@@ -18,6 +18,7 @@ export type Denial = {
   label?: string
   agentId?: string
   agent?: string
+  retried?: true
 }
 
 export type BlockedPart = { list: Denial[]; turnStartedAt: number }
@@ -29,6 +30,7 @@ type On = Parameters<Register>[0]
 
 const KEEP = 100
 const RECENT_MS = 10 * 60_000
+const RETRY_MS = 10 * 60_000
 const REASON_CHARS = 160
 const SUMMARY_CHARS = 200
 const HINTS_MAX = 50
@@ -103,6 +105,20 @@ export const reasonOf = (category: DenialCategory, hintReason: string | undefine
   return shorten(source.replace(/^Error: /, ''), REASON_CHARS)
 }
 
+/**
+ * A hook denial is a request to resend: once the same call, from the same loop, goes through within
+ * RETRY_MS, the newest such denial is marked retried. The list comes back as it was when nothing matches.
+ */
+export const markRetried = (list: Denial[], call: { tool: string; summary: string; agentId?: string; at: number }): Denial[] => {
+  const match = list
+    .filter(one => one.category === 'hook' && one.retried !== true && one.tool === call.tool && one.summary === call.summary && one.agentId === call.agentId && call.at - one.at <= RETRY_MS && call.at >= one.at)
+    .sort((a, b) => b.at - a.at)[0]
+  return match === undefined ? list : list.map(one => (one === match ? { ...one, retried: true } : one))
+}
+
+/** The denials that still stand: a retried one stopped nothing. */
+export const standing = (list: Denial[]): Denial[] => list.filter(one => one.retried !== true)
+
 export const addDenial = (list: Denial[], denial: Denial): Denial[] => [...list.filter(one => one.id !== denial.id), denial].slice(-KEEP)
 
 /** Denials by category in CATEGORY_ORDER, newest first inside each; empty groups dropped. */
@@ -152,8 +168,10 @@ export async function readBlocked($: Api): Promise<BlockedPart> {
 export const rowsBlocked = (part: BlockedPart, ctx: { width: number; accent: string; isOpen: (key: string, byDefault: boolean) => boolean }): Row[] => {
   const { width } = ctx
   if (part.list.length === 0) return []
-  const open = ctx.isOpen(SECTION_KEY, true)
-  const title = `Bloqueos · ${part.list.length}`
+  const live = standing(part.list).length
+  const retried = part.list.length - live
+  const open = ctx.isOpen(SECTION_KEY, live > 0)
+  const title = `Bloqueos · ${live}${retried === 0 ? '' : ` · ↻ ${retried} reintentadas`}`
   const rows: Row[] = [
     {
       key: SECTION_KEY,
@@ -162,9 +180,14 @@ export const rowsBlocked = (part: BlockedPart, ctx: { width: number; accent: str
   ]
   if (!open) return rows
   for (const group of groupDenials(part.list)) {
-    rows.push({ key: `blocked-group-${group.category}`, cells: [{ spans: [span(fit(`  ${CATEGORY_LABELS[group.category]} · ${group.items.length}`, width), { color: ctx.accent, bold: true })] }] })
+    const counted = standing(group.items).length
+    rows.push({ key: `blocked-group-${group.category}`, cells: [{ spans: [span(fit(`  ${CATEGORY_LABELS[group.category]} · ${counted}`, width), counted === 0 ? { dim: true } : { color: ctx.accent, bold: true })] }] })
     for (const one of group.items) {
       const head = `${one.tool}${one.summary === '' ? '' : `  ${one.summary}`}`
+      if (one.retried === true) {
+        rows.push({ key: `blocked-row-${one.id}`, cells: [{ spans: [span('    '), span(fit(`↻ ${clean(head)} · reintentada`, width - 4), { dim: true })] }] })
+        continue
+      }
       rows.push({
         key: `blocked-row-${one.id}`,
         cells: [{ spans: [span('    '), span(`${ICONS.denied} `, { color: 'permission' }), span(fit(clean(head), width - 6))] }],
@@ -180,7 +203,7 @@ export const rowsBlocked = (part: BlockedPart, ctx: { width: number; accent: str
 
 export const headerBlocked = (part: BlockedPart, now: number): Span[] => {
   const since = Math.min(now - RECENT_MS, part.turnStartedAt > 0 ? part.turnStartedAt : Number.POSITIVE_INFINITY)
-  const recent = part.list.filter(one => one.at >= since).length
+  const recent = standing(part.list).filter(one => one.at >= since).length
   return recent === 0 ? [] : [span(`${ICONS.denied} ${recent}`, { color: 'permission', bold: true })]
 }
 
@@ -197,10 +220,16 @@ export async function blockedTurnStart($: Api, e: Parameters<Hook<'turn.start'>>
 }
 
 export async function blockedToolCall($: Api, e: Parameters<Hook<'tool.call'>>[1], next: Parameters<Hook<'tool.call'>>[2]): Promise<Awaited<ReturnType<Hook<'tool.call'>>>> {
+  const startedAt = await $.clock.now().catch(() => 0)
   const ran = await next(e)
   try {
     const isDeny = ran.deny !== undefined
-    if (!isDeny && ran.isError !== true) return ran
+    if (!isDeny && ran.isError !== true) {
+      const call = { tool: shorten(e.tool, 60), summary: summaryOf(e as unknown as Record<string, unknown>), at: startedAt, ...(e.agentId === undefined ? {} : { agentId: e.agentId }) }
+      const list = await read($, blockedList)
+      if (markRetried(list, call) !== list) await update($, blockedList, all => markRetried(all, call))
+      return ran
+    }
     const id = e.tool_use_id
     const hint = id === undefined ? undefined : hints.get(id)
     if (id !== undefined) hints.delete(id)
