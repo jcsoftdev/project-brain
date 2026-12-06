@@ -28,6 +28,8 @@ export interface InitOptions {
   skipRules?: boolean;
   /** Skip the initial index pass (useful in tests / CI / offline envs). */
   skipIndex?: boolean;
+  /** Seed a linked worktree's index and stop before embedding; the caller runs the sync in the background. */
+  deferIndex?: boolean;
   /** Skip installing the .claude/settings.json UserPromptSubmit hook. */
   skipClaudeHook?: boolean;
   /** DI seam: inject fake store and embeddings for tests. */
@@ -57,6 +59,8 @@ export interface InitResult {
   indexWarning?: string;
   /** present iff indexed === true */
   indexStats?: ReindexResult;
+  /** Set when deferIndex stopped the run before embedding; the index is still to be synced. */
+  indexDeferred?: true;
   /** What writeProjectRules changed in CLAUDE.md. Absent when skipRules is true or the write threw. */
   rulesSummary?: SectionWriteSummary;
   /** One line about the opt-in MCP prune; absent when it is off or changed nothing. */
@@ -236,6 +240,7 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
   let indexed = false;
   let indexWarning: string | undefined;
   let indexStats: ReindexResult | undefined;
+  let indexDeferred = false;
 
   if (!options.skipIndex) {
     try {
@@ -283,50 +288,55 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
         }
       }
 
-      // If already indexed (manifest exists), use incremental sync — not full
-      // reindex. Checks for the SQLite manifest store (manifest.db) — the
-      // legacy hashes.json is migrated into it on first ManifestStore open,
-      // so a fresh project has neither file, and a previously-indexed one
-      // (pre- or post-migration) has at least one of them.
-      const manifestDbPath = join(root, CONFIG_DIR, "manifest.db");
-      const legacyManifestPath = join(root, CONFIG_DIR, "hashes.json");
-      let alreadyIndexed = false;
-      try { await readFile(manifestDbPath); alreadyIndexed = true; } catch {}
-      if (!alreadyIndexed) {
-        try { await readFile(legacyManifestPath, "utf-8"); alreadyIndexed = true; } catch {}
-      }
-
-      const index = () =>
-        alreadyIndexed
-          ? runSync({ root, projectId, store, embeddings, onProgress: options.onProgress })
-          : runReindex({ root, projectId, store, embeddings, onProgress: options.onProgress });
-
-      if (options.indexDeps) {
-        indexStats = await index();
+      // A deferred index stops after the seed: the caller embeds the rest in the background.
+      if (options.deferIndex) {
+        indexDeferred = true;
       } else {
-        // One embedding run per machine — see embed-lock.ts. Injected deps
-        // (tests) never touch the real Ollama, so they skip the machine lock.
-        const { DATA_DIR } = await import("../constants.js");
-        const { runWithEmbedLock, resolveEmbedLockWaitMs, formatWaitMessage, formatTimeoutMessage } = await import(
-          "./embed-lock.js"
-        );
-        const { syncOneRoot } = await import("./sync.js");
-        const waitMs = resolveEmbedLockWaitMs();
-        const outcome = await runWithEmbedLock({
-          dataDir: options.dataDir ?? DATA_DIR,
-          root,
-          coalesce: false,
-          timeoutMs: waitMs,
-          onWait: (holder) => console.log(formatWaitMessage(holder, waitMs)),
-          run: async () => {
-            indexStats = await index();
-            return 0;
-          },
-          runPending: (pending) => syncOneRoot(pending, true),
-        });
-        if (outcome.kind !== "ran") throw new Error(formatTimeoutMessage(outcome.holder).replace(/^Error: /, ""));
+        // If already indexed (manifest exists), use incremental sync — not full
+        // reindex. Checks for the SQLite manifest store (manifest.db) — the
+        // legacy hashes.json is migrated into it on first ManifestStore open,
+        // so a fresh project has neither file, and a previously-indexed one
+        // (pre- or post-migration) has at least one of them.
+        const manifestDbPath = join(root, CONFIG_DIR, "manifest.db");
+        const legacyManifestPath = join(root, CONFIG_DIR, "hashes.json");
+        let alreadyIndexed = false;
+        try { await readFile(manifestDbPath); alreadyIndexed = true; } catch {}
+        if (!alreadyIndexed) {
+          try { await readFile(legacyManifestPath, "utf-8"); alreadyIndexed = true; } catch {}
+        }
+
+        const index = () =>
+          alreadyIndexed
+            ? runSync({ root, projectId, store, embeddings, onProgress: options.onProgress })
+            : runReindex({ root, projectId, store, embeddings, onProgress: options.onProgress });
+
+        if (options.indexDeps) {
+          indexStats = await index();
+        } else {
+          // One embedding run per machine — see embed-lock.ts. Injected deps
+          // (tests) never touch the real Ollama, so they skip the machine lock.
+          const { DATA_DIR } = await import("../constants.js");
+          const { runWithEmbedLock, resolveEmbedLockWaitMs, formatWaitMessage, formatTimeoutMessage } = await import(
+            "./embed-lock.js"
+          );
+          const { syncOneRoot } = await import("./sync.js");
+          const waitMs = resolveEmbedLockWaitMs();
+          const outcome = await runWithEmbedLock({
+            dataDir: options.dataDir ?? DATA_DIR,
+            root,
+            coalesce: false,
+            timeoutMs: waitMs,
+            onWait: (holder) => console.log(formatWaitMessage(holder, waitMs)),
+            run: async () => {
+              indexStats = await index();
+              return 0;
+            },
+            runPending: (pending) => syncOneRoot(pending, true),
+          });
+          if (outcome.kind !== "ran") throw new Error(formatTimeoutMessage(outcome.holder).replace(/^Error: /, ""));
+        }
+        indexed = true;
       }
-      indexed = true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       indexWarning = msg || "index step failed";
@@ -342,6 +352,7 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
     indexed,
     indexWarning,
     indexStats,
+    ...(indexDeferred ? { indexDeferred: true as const } : {}),
     ...(rulesSummary ? { rulesSummary } : {}),
     ...(mcpPrune ? { mcpPrune } : {}),
   };

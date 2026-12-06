@@ -435,7 +435,7 @@ The gate keeps the prompt cache. Claude Code asks for an attachment once per pro
 #### Worktree lifecycle
 
 ```bash
-project-brain worktree create <name> [--base <ref>]   # .claude/worktrees/<name>, branch worktree/<name>, own brain
+project-brain worktree create <name> [--base <ref>]   # .claude/worktrees/<name>, branch worktree/<name>, own brain (indexed in the background)
 project-brain worktree finish [<name|path>] [--yes]   # dry run unless --yes
 project-brain worktree sweep [--yes] [--branches]     # finish every worktree that qualifies
 ```

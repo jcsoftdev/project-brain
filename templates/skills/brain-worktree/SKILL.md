@@ -90,7 +90,9 @@ worktree nobody indexed. The two halves drift apart and nothing errors.
    and prints the path plus the `port_acquire` pair. Keep worktrees inside `.claude/`: one
    place to look, one place the sweep cleans. A harness-native tool (`EnterWorktree`) is
    fine when the harness must own the worktree; `finish` and `sweep` handle those too.
-4. `worktree create` already ran `init` there. For a worktree made some other way, run
+4. `worktree create` already ran `init` there and returns at once: it seeds the index from
+   another checkout of the repo and embeds the rest in the background (log in
+   `.project-brain/index.log`). For a worktree made some other way, run
    `project-brain init` then `project-brain sync` in it. Only then does the agent have a
    graph that matches its branch.
 5. `port_acquire(project, worktree, technology)` with the pair from step 1, once per

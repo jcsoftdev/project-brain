@@ -270,6 +270,27 @@ describe("init command — indexing (T-06)", () => {
     expect(fakeStore.upsertCalls).toBeGreaterThanOrEqual(1);
   });
 
+  it("deferIndex stops before embedding and reports the index as still to sync", async () => {
+    const { runInit } = await import("../../src/commands/init.js");
+    const fakeStore = makeFakeStore();
+    const throwingEmbeddings = makeThrowingEmbeddings();
+
+    const result = await runInit({
+      root: tempDir,
+      dataDir: join(tempDir, ".project-brain"),
+      skipGitHook: true,
+      skipRules: true,
+      deferIndex: true,
+      indexDeps: { store: fakeStore, embeddings: throwingEmbeddings },
+    });
+
+    expect(result.indexDeferred).toBe(true);
+    expect(result.indexed).toBe(false);
+    expect(result.indexWarning).toBeUndefined();
+    expect(fakeStore.upsertCalls).toBe(0);
+    expect(JSON.parse(await readFile(join(tempDir, ".project-brain", "project.json"), "utf-8")).projectId).toBeDefined();
+  });
+
   /**
    * Scenario 1.2 — Graceful degradation: embeddings throw [unit]
    */

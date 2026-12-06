@@ -1,3 +1,5 @@
+import { closeSync, openSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
   createWorktree,
   defaultDeps,
@@ -10,6 +12,34 @@ import {
 } from "./worktree-lifecycle.js";
 
 const VALUE_FLAGS = new Set(["--base", "--branch"]);
+
+/** How long the background sync waits for another run's embed lock before giving up. */
+export const BACKGROUND_INDEX_WAIT_MS = 2 * 60 * 60_000;
+
+/**
+ * Starts the worktree's first sync detached, so `create` returns as soon as the checkout exists.
+ * The sync embeds only what the seeded index lacks, waiting its turn for the machine's embed lock.
+ */
+function selfCommand(args: string[]): string[] {
+  const script = process.argv[1];
+  return /^bun(\.exe)?$/.test(basename(process.execPath)) && script ? [process.execPath, script, ...args] : [process.execPath, ...args];
+}
+
+function indexInBackground(root: string): string {
+  const log = join(root, ".project-brain", "index.log");
+  const fd = openSync(log, "a");
+  try {
+    Bun.spawn(selfCommand(["sync", root]), {
+      cwd: root,
+      stdio: ["ignore", fd, fd],
+      detached: true,
+      env: { ...process.env, BRAIN_EMBED_LOCK_WAIT_MS: String(BACKGROUND_INDEX_WAIT_MS) },
+    }).unref();
+  } finally {
+    closeSync(fd);
+  }
+  return log;
+}
 
 function flagValue(args: string[], flag: string): string | undefined {
   const i = args.indexOf(flag);
@@ -100,21 +130,22 @@ async function create(args: string[], deps: LifecycleDeps): Promise<void> {
     return;
   }
   const skipIndex = args.includes("--skip-index");
+  let indexLog: string | undefined;
   const { path, branch, base, fastForwarded, status, dependencies } = await createWorktree(deps, {
     name,
     base: flagValue(args, "--base"),
     branch: flagValue(args, "--branch"),
     init: async (root) => {
       const { runInit } = await import("./init.js");
-      const { makeProgressPrinter } = await import("../indexer/progress.js");
-      const { onProgress, clear } = makeProgressPrinter();
-      await runInit({ root, skipIndex, onProgress });
-      clear();
+      const result = await runInit({ root, skipIndex, deferIndex: !skipIndex });
+      if (result.indexDeferred) indexLog = indexInBackground(root);
+      else if (result.indexWarning) console.log(`Index skipped: ${result.indexWarning}`);
     },
   });
   console.log(`Created ${path} on branch ${branch} from ${base}`);
   if (fastForwarded) console.log(`${base} fast-forwarded to ${fastForwarded} first`);
   console.log(dependencies.note);
+  if (indexLog) console.log(`Indexing in the background; progress in ${indexLog}`);
   console.log(`projectId  ${status.projectId}`);
   console.log(`port-registry pair: project="${status.project}" worktree="${status.worktree}"`);
 }
