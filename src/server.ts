@@ -175,6 +175,7 @@ export async function createServer(options: ServerOptions = {}) {
       ? { probeInteractiveLane: (model: string) => probeInteractiveLane({ model, fallbackHost: ollamaHost }) }
       : {}),
     projectId: ownProjectId, graphFor, reranker, rerankerTokenSource, rerankerTokenPath,
+    embedTurnsDataDir: registryDir,
   };
 
   // Register all tools

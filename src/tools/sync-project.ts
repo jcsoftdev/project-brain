@@ -40,16 +40,25 @@ export async function handleSyncProject(
     : undefined;
 
   const emb = deps.embeddingsFor ? await deps.embeddingsFor(args.project) : deps.embeddings;
-  const result = await runSync({
-    root: deps.projectRoot,
-    projectId: args.project,
-    store: deps.store,
-    embeddings: emb,
-    graph: deps.graph,          // injected → ownsGraph=false → worker pool stays off in serve
-    changedFiles: [],           // full walk, hash-gated (fast when warm)
-    onProgress,
-  });
-  return jsonResult({ ...result });
+  const root = deps.projectRoot;
+  const { indexingInTurns, EmbedTurnTimeoutError } = await import("../commands/embed-lock.js");
+  try {
+    const result = await indexingInTurns(deps.embedTurnsDataDir, root, emb, (embeddings) =>
+      runSync({
+        root,
+        projectId: args.project,
+        store: deps.store,
+        embeddings,
+        graph: deps.graph,          // injected → ownsGraph=false → worker pool stays off in serve
+        changedFiles: [],           // full walk, hash-gated (fast when warm)
+        onProgress,
+      })
+    );
+    return jsonResult({ ...result });
+  } catch (err) {
+    if (!(err instanceof EmbedTurnTimeoutError)) throw err;
+    return jsonResult({ error: err.message, code: "EMBED_TURN_TIMEOUT" }, true);
+  }
 }
 
 /** Register sync_project tool with MCP server. */

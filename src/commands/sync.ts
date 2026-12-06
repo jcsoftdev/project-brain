@@ -32,7 +32,7 @@ import { ManifestStore } from "../indexer/manifest-store.js";
 import { detectEmbedTuning, type EmbedTuning } from "../embeddings/auto-tune.js";
 import { rescueEmbedPass } from "../embeddings/rescue.js";
 import { routeOkfFile, DEFAULT_OKF_DIR } from "../okf/route.js";
-import type { EmbedTurns } from "./embed-lock.js";
+import type { EmbedTurns, EmbedTurnsOptions } from "./embed-lock.js";
 
 export interface ManifestEntry {
   hash: string;
@@ -1282,19 +1282,38 @@ export async function execute(args: string[]): Promise<void> {
   }
 
   const { DATA_DIR } = await import("../constants.js");
-  const { withEmbedTurns, formatWaitMessage, EmbedTurnTimeoutError } = await import("./embed-lock.js");
-  let exitCode: number;
+  const exitCode = await syncInTurns({ dataDir: DATA_DIR, root, changedOnly });
+  if (exitCode !== 0) process.exit(exitCode);
+}
+
+export interface SyncInTurnsOptions {
+  dataDir: string;
+  root: string;
+  changedOnly: boolean;
+  syncRoot?: typeof syncOneRoot;
+  turns?: Partial<EmbedTurnsOptions>;
+}
+
+export async function syncInTurns(options: SyncInTurnsOptions): Promise<number> {
+  const { dataDir, root, changedOnly } = options;
+  const syncRoot = options.syncRoot ?? syncOneRoot;
+  const { withEmbedTurns, formatWaitMessage, formatSkippedHookSyncMessage, EmbedTurnTimeoutError } = await import(
+    "./embed-lock.js"
+  );
   try {
-    exitCode = await withEmbedTurns(
-      { dataDir: DATA_DIR, root, onFirstWait: (aheadPid) => console.log(formatWaitMessage(aheadPid)) },
-      (turns) => syncOneRoot(root, changedOnly, turns)
+    return await withEmbedTurns(
+      { dataDir, root, onFirstWait: (aheadPid) => console.log(formatWaitMessage(aheadPid)), ...options.turns },
+      (turns) => syncRoot(root, changedOnly, turns)
     );
   } catch (err) {
     if (!(err instanceof EmbedTurnTimeoutError)) throw err;
+    if (changedOnly) {
+      console.log(formatSkippedHookSyncMessage(root, err));
+      return 0;
+    }
     console.error(`Error: ${err.message}`);
-    process.exit(1);
+    return 1;
   }
-  if (exitCode !== 0) process.exit(exitCode);
 }
 
 async function readProjectId(root: string): Promise<string | null> {

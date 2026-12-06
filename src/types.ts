@@ -172,6 +172,7 @@ export interface ToolDeps extends GraphDeps {
    * sync_project) return a PROJECT_ROOT_UNAVAILABLE error result when missing.
    */
   projectRoot?: string;
+  embedTurnsDataDir?: string;
   /** Base path to look up per-project last-error state (check_health). Absent → lastError omitted. */
   dbPath?: string;
   /**

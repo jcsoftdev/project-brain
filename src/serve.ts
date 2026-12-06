@@ -12,6 +12,7 @@ interface ServerDeps {
   embeddingsFor?: (project: string) => Promise<EmbeddingClient>;
   /** Shared structural graph owned by the server; forwarded to runSync. */
   graph?: GraphStore;
+  embedTurnsDataDir?: string;
 }
 
 interface ProjectConfig {
@@ -65,6 +66,7 @@ export async function maybeStartWatcher(
     embeddings: deps.embeddings,
     embeddingsFor: deps.embeddingsFor,
     graph: deps.graph,
+    embedTurnsDataDir: deps.embedTurnsDataDir,
   });
 
   watcher.start();

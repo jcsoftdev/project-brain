@@ -1,5 +1,6 @@
 import { watch as fsWatch } from "node:fs";
 import { runSync } from "./commands/sync.js";
+import { indexingInTurns } from "./commands/embed-lock.js";
 import { WATCHER_DEBOUNCE_MS, WATCHER_MAX_BATCH } from "./constants.js";
 import { isAlwaysIgnored } from "./indexer/always-ignore.js";
 import type { EmbeddingClient, VectorStore } from "./types.js";
@@ -55,6 +56,7 @@ export interface WatcherOptions {
    * second connection on the same WAL.
    */
   graph?: GraphStore;
+  embedTurnsDataDir?: string;
 }
 
 /**
@@ -165,8 +167,8 @@ export function debounceSync(
  * incremental sync automatically.
  */
 export class FileWatcher {
-  private readonly options: Required<Omit<WatcherOptions, "graph" | "embeddingsFor">> &
-    Pick<WatcherOptions, "graph" | "embeddingsFor">;
+  private readonly options: Required<Omit<WatcherOptions, "graph" | "embeddingsFor" | "embedTurnsDataDir">> &
+    Pick<WatcherOptions, "graph" | "embeddingsFor" | "embedTurnsDataDir">;
   private fsWatcher: WatchHandle | null = null;
   private readonly debounced: DebouncedSync;
 
@@ -235,15 +237,11 @@ export class FileWatcher {
 
   private async handleChanges(changedFiles: string[]): Promise<void> {
     try {
-      const { projectId, embeddingsFor } = this.options;
-      await runSync({
-        root: this.options.root,
-        projectId,
-        store: this.options.store,
-        embeddings: embeddingsFor ? await embeddingsFor(projectId) : this.options.embeddings,
-        changedFiles,
-        graph: this.options.graph,
-      });
+      const { root, projectId, embeddingsFor, embedTurnsDataDir } = this.options;
+      const client = embeddingsFor ? await embeddingsFor(projectId) : this.options.embeddings;
+      await indexingInTurns(embedTurnsDataDir, root, client, (embeddings) =>
+        runSync({ root, projectId, store: this.options.store, embeddings, changedFiles, graph: this.options.graph })
+      );
     } catch (err) {
       console.warn("[watcher] sync failed:", err);
     }

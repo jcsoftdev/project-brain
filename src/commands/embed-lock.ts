@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { acquirePidFileLock, defaultIsAlive, readPidFileLockHolder, type PidFileLock } from "./sync-lock.js";
 import type { EmbeddingClient } from "../types.js";
 
@@ -11,6 +11,8 @@ export const EMBED_LIVE_RUNS_DIR = "embed-runs";
 export const EMBED_LOCK_WAIT_MS = 15 * 60_000;
 export const EMBED_TURN_POLL_MS = 100;
 export const EMBED_TURN_ABANDONED_AFTER_MS = 10 * 60_000;
+export const EMBED_TURN_REFRESH_MS = 60_000;
+export const ORPHANED_TMP_FILE_AFTER_MS = 60_000;
 export const EMBED_TICKET_HEARTBEAT_LOST_AFTER_MS = 30_000;
 export const EMBED_RUN_HEARTBEAT_MS = 5 * 60_000;
 export const EMBED_RUN_HEARTBEAT_LOST_AFTER_MS = 3 * EMBED_RUN_HEARTBEAT_MS;
@@ -71,12 +73,23 @@ async function writeJsonAtomically(file: string, value: unknown): Promise<void> 
 
 const vanishedSinceListing = (err: unknown): boolean => (err as NodeJS.ErrnoException)?.code === "ENOENT";
 
+async function removeTmpFilesOfCrashedWriters(dir: string, names: string[], now: () => number): Promise<void> {
+  for (const name of names.filter((n) => n.endsWith(".tmp"))) {
+    const file = join(dir, name);
+    const writtenAt = await stat(file).then((s) => s.mtimeMs, () => null);
+    if (writtenAt !== null && now() - writtenAt > ORPHANED_TMP_FILE_AFTER_MS) await unlink(file).catch(() => {});
+  }
+}
+
 async function readEntriesDiscardingTheRest<T>(
   dir: string,
   isEntry: (v: unknown) => v is T,
-  isCurrent: (entry: T) => boolean
+  isCurrent: (entry: T) => boolean,
+  now: () => number
 ): Promise<T[]> {
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".json"));
+  const allNames = await readdir(dir).catch(() => [] as string[]);
+  await removeTmpFilesOfCrashedWriters(dir, allNames, now);
+  const names = allNames.filter((n) => n.endsWith(".json"));
   const current: T[] = [];
   for (const name of names) {
     const file = join(dir, name);
@@ -104,7 +117,8 @@ export function liveEmbedRuns(dataDir: string, opts: EmbedPresenceOptions = {}):
   return readEntriesDiscardingTheRest(
     liveRunsDir(dataDir),
     isLiveEmbedRun,
-    (run) => isAlive(run.pid) && now() - run.heartbeatAt <= EMBED_RUN_HEARTBEAT_LOST_AFTER_MS
+    (run) => isAlive(run.pid) && now() - run.heartbeatAt <= EMBED_RUN_HEARTBEAT_LOST_AFTER_MS,
+    now
   );
 }
 
@@ -132,6 +146,7 @@ export interface EmbedTurnsOptions extends EmbedPresenceOptions {
   onFirstWait?: (aheadPid: number | null) => void;
   sleep?: (ms: number) => Promise<void>;
   runHeartbeatMs?: number;
+  turnRefreshMs?: number;
 }
 
 function createEmbedTurns(opts: EmbedTurnsOptions): EmbedTurns {
@@ -152,7 +167,8 @@ function createEmbedTurns(opts: EmbedTurnsOptions): EmbedTurns {
     readEntriesDiscardingTheRest(
       waitingTicketsDir(dataDir),
       isWaitingTicket,
-      (t) => isAlive(t.pid) && now() - t.heartbeatAt <= EMBED_TICKET_HEARTBEAT_LOST_AFTER_MS
+      (t) => isAlive(t.pid) && now() - t.heartbeatAt <= EMBED_TICKET_HEARTBEAT_LOST_AFTER_MS,
+      now
     );
 
   async function takeUncontendedTurn(): Promise<PidFileLock | null> {
@@ -191,9 +207,12 @@ function createEmbedTurns(opts: EmbedTurnsOptions): EmbedTurns {
   const turns: EmbedTurns = {
     async take(batch) {
       const lock = (await takeUncontendedTurn()) ?? (await queueForTurn());
+      const keepingTurnFresh = setInterval(() => void lock.refresh(), opts.turnRefreshMs ?? EMBED_TURN_REFRESH_MS);
+      keepingTurnFresh.unref?.();
       try {
         return await batch();
       } finally {
+        clearInterval(keepingTurnFresh);
         runLastServedAt = now();
         await lock.release().catch(() => {});
       }
@@ -231,12 +250,26 @@ export async function withEmbedTurns<T>(opts: EmbedTurnsOptions, run: (turns: Em
   }
 }
 
+export function indexingInTurns<T>(
+  embedTurnsDataDir: string | undefined,
+  root: string,
+  client: EmbeddingClient,
+  index: (client: EmbeddingClient) => Promise<T>
+): Promise<T> {
+  if (embedTurnsDataDir === undefined) return index(client);
+  return withEmbedTurns({ dataDir: embedTurnsDataDir, root }, (turns) => index(turns.takingTurns(client)));
+}
+
 const formatPid = (pid: number | null): string => (pid === null ? "" : ` (pid ${pid})`);
 const formatDuration = (ms: number): string =>
   ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)} min`;
 
 export function formatWaitMessage(aheadPid: number | null): string {
   return `Another project-brain run is embedding${formatPid(aheadPid)}: taking turns with it, one batch each.`;
+}
+
+export function formatSkippedHookSyncMessage(root: string, timeout: EmbedTurnTimeoutError): string {
+  return `sync: skipped ${root}, no turn to embed within ${formatDuration(timeout.waitedMs)}${formatPid(timeout.aheadPid)}; its next commit syncs again.`;
 }
 
 export function formatTimeoutMessage(aheadPid: number | null, waitedMs: number): string {

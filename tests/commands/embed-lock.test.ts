@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   withEmbedTurns,
+  indexingInTurns,
   embedTurnLockPath,
+  ORPHANED_TMP_FILE_AFTER_MS,
   liveEmbedRuns,
   resolveEmbedLockWaitMs,
   formatWaitMessage,
@@ -19,6 +21,10 @@ import {
 } from "../../src/commands/embed-lock.js";
 import { acquirePidFileLock } from "../../src/commands/sync-lock.js";
 import { liveEmbedHolder } from "../../src/llm/concept-provider.js";
+import { runSync, syncInTurns } from "../../src/commands/sync.js";
+import { handleSyncProject } from "../../src/tools/sync-project.js";
+import { FileWatcher, type WatchFn } from "../../src/watcher.js";
+import type { VectorStore } from "../../src/types.js";
 import type { EmbeddingClient } from "../../src/types.js";
 
 const DEAD_PID = 999_999;
@@ -318,6 +324,77 @@ describe("withEmbedTurns — crashed or wedged peers", () => {
   });
 });
 
+describe("withEmbedTurns — a batch longer than the abandonment age", () => {
+  it("is not taken over while its holder is alive and refreshing the turn", async () => {
+    let t = 1_000_000;
+    const now = () => t;
+    const sleepLettingTimersFire = async (ms: number) => {
+      t += ms;
+      await new Promise((r) => setTimeout(r, 4));
+    };
+    let finishLongBatch!: () => void;
+    const longBatchFinished = new Promise<void>((resolve) => (finishLongBatch = resolve));
+    let longBatchStarted!: () => void;
+    const started = new Promise<void>((resolve) => (longBatchStarted = resolve));
+    let intruded = false;
+
+    const holder = withEmbedTurns(processOptions(101, { now, turnRefreshMs: 1 }), (turns) =>
+      turns.take(async () => {
+        longBatchStarted();
+        await longBatchFinished;
+      })
+    );
+    await started;
+
+    const waiter = await withEmbedTurns(
+      processOptions(102, {
+        now,
+        sleep: sleepLettingTimersFire,
+        pollMs: 30_000,
+        perBatchWaitMs: 3 * EMBED_TURN_ABANDONED_AFTER_MS,
+      }),
+      (turns) =>
+        turns
+          .take(async () => {
+            intruded = true;
+          })
+          .catch((err: unknown) => err)
+    );
+    finishLongBatch();
+    await holder;
+
+    expect(intruded).toBe(false);
+    expect(waiter).toBeInstanceOf(EmbedTurnTimeoutError);
+    expect((waiter as EmbedTurnTimeoutError).waitedMs).toBeGreaterThan(EMBED_TURN_ABANDONED_AFTER_MS);
+  });
+});
+
+describe("tmp files left by crashed writers", () => {
+  const plantTmp = (dir: string, name: string, ageMs: number): string => {
+    mkdirSync(join(dataDir, dir), { recursive: true });
+    const file = join(dataDir, dir, name);
+    writeFileSync(file, "{");
+    const writtenAt = (Date.now() - ageMs) / 1000;
+    utimesSync(file, writtenAt, writtenAt);
+    return file;
+  };
+
+  it("are removed once older than a minute, and left alone while a writer may still rename them", async () => {
+    const oldTicketTmp = plantTmp(EMBED_WAITING_TICKETS_DIR, "1-a.json.x.tmp", ORPHANED_TMP_FILE_AFTER_MS + 5_000);
+    const freshTicketTmp = plantTmp(EMBED_WAITING_TICKETS_DIR, "1-b.json.y.tmp", 1_000);
+    const oldRunTmp = plantTmp(EMBED_LIVE_RUNS_DIR, "1-a.json.x.tmp", ORPHANED_TMP_FILE_AFTER_MS + 5_000);
+    const freshRunTmp = plantTmp(EMBED_LIVE_RUNS_DIR, "1-b.json.y.tmp", 1_000);
+
+    await withEmbedTurns({ dataDir, root: "/a" }, (turns) => turns.take(async () => {}));
+    await liveEmbedRuns(dataDir);
+
+    expect(existsSync(oldTicketTmp)).toBe(false);
+    expect(existsSync(oldRunTmp)).toBe(false);
+    expect(existsSync(freshTicketTmp)).toBe(true);
+    expect(existsSync(freshRunTmp)).toBe(true);
+  });
+});
+
 describe("indexing-run presence", () => {
   it("reports a run as live between its batches, when nobody holds the turn", async () => {
     expect(await liveEmbedHolder(dataDir)).toBeNull();
@@ -420,6 +497,243 @@ describe("takingTurns — the gated embedding client", () => {
     );
 
     expect(maxInFlight).toBe(1);
+  });
+});
+
+function memoryStore(): VectorStore {
+  return {
+    ensureTable: async () => {},
+    upsert: async () => {},
+    batchReplace: async () => {},
+    search: async () => [],
+    deleteBySource: async () => {},
+    listModules: async () => [],
+    getModuleChunks: async () => [],
+    countChunks: async () => 0,
+    optimize: async () => {},
+    buildIndexes: async () => {},
+    hybridSearch: async () => [],
+    getChunkById: async () => null,
+    assertDim: async () => {},
+  } as VectorStore;
+}
+
+function overlapCountingClient(): EmbeddingClient & { maxInFlight: () => number; calls: () => number } {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let calls = 0;
+  return {
+    dim: 4,
+    model: "fake-model",
+    embed: async (texts) => {
+      calls++;
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return texts.map(() => [0.1, 0.1, 0.1, 0.1]);
+    },
+    isAvailable: async () => true,
+    maxInFlight: () => maxInFlight,
+    calls: () => calls,
+  };
+}
+
+async function withEnv<T>(vars: Record<string, string>, body: () => Promise<T>): Promise<T> {
+  const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  try {
+    return await body();
+  } finally {
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+async function holdingTheTurnAsAnotherRun<T>(body: () => Promise<T>): Promise<T> {
+  const held = await acquirePidFileLock(embedTurnLockPath(dataDir), { pid: process.pid });
+  try {
+    return await body();
+  } finally {
+    await held?.release();
+  }
+}
+
+function capturingConsole() {
+  const original = { log: console.log, error: console.error };
+  const logged: string[] = [];
+  const errored: string[] = [];
+  console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+  console.error = (...args: unknown[]) => void errored.push(args.join(" "));
+  return { logged, errored, restore: () => Object.assign(console, original) };
+}
+
+describe("runSync through the gate", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "brain-embed-turns-root-"));
+    for (let i = 0; i < 12; i++) writeFileSync(join(root, `file-${i}.md`), `# File ${i}\n\ncontent ${i}`);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const concurrentBatches = { BRAIN_EMBED_CONCURRENCY: "4", BRAIN_EMBED_BATCH_SIZE: "1" };
+
+  it("keeps one batch in flight even when the run asks for concurrent batches", async () => {
+    const ungated = overlapCountingClient();
+    const gated = overlapCountingClient();
+
+    await withEnv(concurrentBatches, async () => {
+      await runSync({ root, projectId: "ungated", store: memoryStore(), embeddings: ungated });
+      rmSync(join(root, ".project-brain"), { recursive: true, force: true });
+      const result = await indexingInTurns(dataDir, root, gated, (embeddings) =>
+        runSync({ root, projectId: "gated", store: memoryStore(), embeddings })
+      );
+      expect(result.embedFailed).toBe(0);
+      expect(result.ingested).toBe(12);
+    });
+
+    expect(ungated.maxInFlight()).toBeGreaterThan(1);
+    expect(gated.calls()).toBeGreaterThan(1);
+    expect(gated.maxInFlight()).toBe(1);
+  });
+
+  it("leaves the client ungated when no data dir is given", async () => {
+    const client = overlapCountingClient();
+
+    await indexingInTurns(undefined, root, client, async (embeddings) => {
+      expect(embeddings).toBe(client);
+    });
+
+    expect(readdirSync(dataDir)).toEqual([]);
+  });
+});
+
+describe("a turn that never comes — what each entry point does with it", () => {
+  const embedsOneBatch: Parameters<typeof syncInTurns>[0]["syncRoot"] = async (_root, _changedOnly, turns) => {
+    await turns!.take(async () => {});
+    return 0;
+  };
+
+  it("fails a foreground sync with exit 1 and an error line", async () => {
+    const output = capturingConsole();
+    try {
+      const exitCode = await holdingTheTurnAsAnotherRun(() =>
+        syncInTurns({ dataDir, root: "/a", changedOnly: false, syncRoot: embedsOneBatch, turns: { perBatchWaitMs: 0 } })
+      );
+
+      expect(exitCode).toBe(1);
+      expect(output.errored.join("\n")).toMatch(/^Error: waited 0s for a turn to embed/);
+    } finally {
+      output.restore();
+    }
+  });
+
+  it("lets a hook's --changed-only sync exit 0 with one line, so conceptualize still runs", async () => {
+    const output = capturingConsole();
+    try {
+      const exitCode = await holdingTheTurnAsAnotherRun(() =>
+        syncInTurns({ dataDir, root: "/a", changedOnly: true, syncRoot: embedsOneBatch, turns: { perBatchWaitMs: 0 } })
+      );
+
+      expect(exitCode).toBe(0);
+      expect(output.errored).toEqual([]);
+      expect(output.logged.filter((line) => line.startsWith("sync: skipped /a"))).toHaveLength(1);
+      expect(output.logged.join("\n")).toContain("its next commit syncs again");
+    } finally {
+      output.restore();
+    }
+  });
+
+  it("passes the sync's own exit code through when its batches got their turns", async () => {
+    const exitCode = await syncInTurns({ dataDir, root: "/a", changedOnly: false, syncRoot: async () => 7 });
+
+    expect(exitCode).toBe(7);
+  });
+
+  it("turns into an error result of the sync_project tool", async () => {
+    const embedsThroughDeps = async (opts: { embeddings: EmbeddingClient }) => {
+      await opts.embeddings.embed(["chunk"]);
+      return { ingested: 1 };
+    };
+    const deps = { projectRoot: "/a", store: {}, embeddings: overlapCountingClient(), embedTurnsDataDir: dataDir } as any;
+
+    const result = await withEnv({ BRAIN_EMBED_LOCK_WAIT_MS: "0" }, () =>
+      holdingTheTurnAsAnotherRun(() => handleSyncProject({ project: "p" }, deps, undefined, embedsThroughDeps as any))
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result.structuredContent as any).code).toBe("EMBED_TURN_TIMEOUT");
+  });
+});
+
+describe("the MCP server's own indexing", () => {
+  it("sync_project embeds under the turn", async () => {
+    const heldDuringEmbed: boolean[] = [];
+    const embedsThroughDeps = async (opts: { embeddings: EmbeddingClient }) => {
+      await opts.embeddings.embed(["chunk"]);
+      return { ingested: 1 };
+    };
+    const client: EmbeddingClient = {
+      dim: 4,
+      embed: async (texts) => {
+        heldDuringEmbed.push(existsSync(embedTurnLockPath(dataDir)));
+        return texts.map(() => [0, 0, 0, 0]);
+      },
+      isAvailable: async () => true,
+    };
+    const deps = { projectRoot: "/a", store: {}, embeddings: client, embedTurnsDataDir: dataDir } as any;
+
+    const result = await handleSyncProject({ project: "p" }, deps, undefined, embedsThroughDeps as any);
+
+    expect((result.structuredContent as any).ingested).toBe(1);
+    expect(heldDuringEmbed).toEqual([true]);
+  });
+
+  it("the watcher embeds under the turn", async () => {
+    const root = mkdtempSync(join(tmpdir(), "brain-embed-turns-watch-"));
+    writeFileSync(join(root, "a.md"), "# A\n\nalpha");
+    const heldDuringEmbed: boolean[] = [];
+    const client: EmbeddingClient = {
+      dim: 4,
+      model: "fake-model",
+      embed: async (texts) => {
+        heldDuringEmbed.push(existsSync(embedTurnLockPath(dataDir)));
+        return texts.map(() => [0.1, 0.1, 0.1, 0.1]);
+      },
+      isAvailable: async () => true,
+    };
+    let emit: (filename: string) => void = () => {};
+    const watchFn: WatchFn = (_root, onEvent) => {
+      emit = onEvent;
+      return { close: () => {} };
+    };
+    const watcher = new FileWatcher({
+      root,
+      projectId: "demo",
+      store: memoryStore(),
+      embeddings: client,
+      debounceMs: 5,
+      watchFn,
+      embedTurnsDataDir: dataDir,
+    });
+
+    try {
+      watcher.start();
+      emit("a.md");
+      await new Promise((r) => setTimeout(r, 50));
+      await watcher.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+
+    expect(heldDuringEmbed.length).toBeGreaterThan(0);
+    expect(heldDuringEmbed.every(Boolean)).toBe(true);
+    expect(existsSync(embedTurnLockPath(dataDir))).toBe(false);
   });
 });
 
