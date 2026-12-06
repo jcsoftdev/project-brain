@@ -283,7 +283,7 @@ export async function contextKick($: Api): Promise<void> {
   await refreshContext($, false)
 }
 
-export const registerContext = (on: On): void => {
+export const registerSkillListingMeter = (on: On): void => {
   on('prompt.attachment', { type: 'skill_listing' }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
@@ -291,8 +291,9 @@ export const registerContext = (on: On): void => {
     await update($, skillListingAtom, before => ({ chars: before.chars + chars })).catch(() => undefined)
     return result
   })
+}
 
-
+export const registerContext = (on: On): void => {
   on('session.compact', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result

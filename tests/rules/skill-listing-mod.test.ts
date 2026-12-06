@@ -173,7 +173,7 @@ const TOKEN = '{"token":"ts_live_abcdef123"}';
 const SETTINGS = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "project-brain suggest --stdin" }] }] } });
 
 /** A fake `$` and `on`: env, files and the CLI answer, with every process call and write recorded. */
-function harness(opts: { env?: Record<string, string>; files?: Record<string, string>; cli?: (argv: string[], stdin?: string) => any }) {
+function harness(opts: { env?: Record<string, string>; files?: Record<string, string>; cli?: (argv: string[], stdin?: string) => any; plugins?: Array<{ name: string; scope: string; state: string }> }) {
   const handlers = new Map<string, Handler>();
   const runs: Array<{ argv: string[]; stdin?: string }> = [];
   const env: Record<string, string> = { HOME: "/home/u", ...opts.env };
@@ -195,15 +195,25 @@ function harness(opts: { env?: Record<string, string>; files?: Record<string, st
         return opts.cli ? opts.cli(argv, init?.stdin) : { exitCode: 0, stdout: "", stderr: "" };
       },
     },
+    state: { get: async () => ({ value: opts.plugins, version: 1 }) },
   };
-  mod.register((event: string, ...rest: any[]) => {
+  const on = (event: string, ...rest: any[]) => {
     const fn = rest[rest.length - 1] as Handler;
     const matcher = rest.length > 1 ? rest[0] : undefined;
     handlers.set(matcher ? `${event}${JSON.stringify(matcher)}` : event, fn);
     return { catch: () => {} };
-  });
-  const call = (key: string, e: any, next: (x: any) => Promise<any> = async (x) => x) => handlers.get(key)!($, e, next);
-  return { call, runs, files };
+  };
+  mod.register(on);
+  const started = Promise.resolve(handlers.get("session.start")!($, { cwd: "/repo" }, async (x: any) => x)).then(() => void runs.splice(0));
+  const call = async (key: string, e: any, next: (x: any) => Promise<any> = async (x) => x) => {
+    await started;
+    return handlers.get(key)!($, e, next);
+  };
+  const hooked = async (key: string) => {
+    await started;
+    return handlers.has(key);
+  };
+  return { call, hooked, runs, files };
 }
 
 const READY = { files: { "/home/u/.project-brain/reranker.json": TOKEN, "/home/u/.claude/settings.json": SETTINGS } };
@@ -212,7 +222,15 @@ const attachment = (agentId?: string) => ({ type: "skill_listing", text: listing
 const BLOCK = "Skills for this task:\nSuggested skill: vercel:nextjs — Next.js guidance\n";
 const answers = (stdout: string) => () => ({ exitCode: 0, stdout, stderr: "" });
 
+const SEC_DEFAULT_SEATED = [{ name: "cc-plugin-sec-default", scope: "builtin", state: "enabled" }];
+
 describe("the mod's hooks", () => {
+  it("leaves the listing hook out where sec-default is seated, since it would only be bypassed", async () => {
+    expect(await harness({ ...READY, plugins: SEC_DEFAULT_SEATED }).hooked(LISTING)).toBe(false);
+    expect(await harness({ ...READY, plugins: [{ ...SEC_DEFAULT_SEATED[0]!, state: "disabled" }] }).hooked(LISTING)).toBe(true);
+    expect(await harness(READY).hooked(LISTING)).toBe(true);
+  });
+
   it("leaves only the picked-skills note in the main loop's listing when the picker is ready", async () => {
     const { call } = harness(READY);
     const out = await call(LISTING, attachment());

@@ -6,7 +6,7 @@ import type { AgentsAction, AgentsPart } from './feat-agents'
 import { footerCi, readCi, registerCi, rowsCi } from './feat-ci'
 import { ciKick, ciSessionStart, ciTurnComplete } from './feat-ci'
 import type { CiPart } from './feat-ci'
-import { footerContext, readContext, registerContext, rowsContext } from './feat-context'
+import { footerContext, readContext, registerContext, registerSkillListingMeter, rowsContext } from './feat-context'
 import { contextKick, contextMeasured, contextSessionStart, contextTurnComplete } from './feat-context'
 import type { ContextPart } from './feat-context'
 import { footerProgress, readProgress, registerProgress, rowsProgress } from './feat-progress'
@@ -2239,12 +2239,25 @@ const onceNext = <T,>(next: (input: T) => unknown): ((input: T) => Promise<unkno
   return input => (first ??= Promise.resolve(next(input)))
 }
 
+export const SEC_DEFAULT = 'cc-plugin-sec-default'
+
+export const userTierBypassed = (plugins: readonly { name: string; state: string }[] | undefined): boolean =>
+  plugins?.some(plugin => plugin.name === SEC_DEFAULT && plugin.state === 'enabled') ?? false
+
+async function bypassedHere($: Api): Promise<boolean> {
+  try {
+    const { value } = await $.state.get({ plugin: 'engine', key: 'plugins' })
+    return userTierBypassed(value)
+  } catch {
+    return false
+  }
+}
+
 export const register: Register = on => {
   registerAgents(on)
   registerCi(on)
   registerContext(on)
   registerProgress(on)
-  registerRunning(on)
   registerBlocked(on)
 
   on('ui.close', async ($, e, next) => {
@@ -2482,6 +2495,10 @@ export const register: Register = on => {
     return <Box flexDirection="column" width={width} height={Math.max(1, e.props.scroll.bodyRows)}>{frame.rows.map(row => rowOf(clampRow(row, width)))}</Box>
   })
   on('session.start', async ($, e, next) => {
+    if (!(await bypassedHere($ as Api))) {
+      registerRunning(on)
+      registerSkillListingMeter(on)
+    }
     const once = onceNext(next as never)
     return savingsSessionStart($, e, ((e0: typeof e) => ciSessionStart($, e0, ((e1: typeof e) => contextSessionStart($, e1, ((e2: typeof e) => progressSessionStart($, e2, ((e3: typeof e) => runningSessionStart($, e3, ((e4: typeof e) => mainSessionStart($, e4, once as never).catch(() => once(e4))) as never)) as never)) as never)) as never)) as never)
   })

@@ -272,19 +272,33 @@ async function refreshUsage($: Api): Promise<void> {
   await $.process.run(['project-brain', 'skill-usage', '--write', '--if-stale'], { timeoutMs: USAGE_REFRESH_TIMEOUT_MS })
 }
 
+export const SEC_DEFAULT = 'cc-plugin-sec-default'
+
+export const userTierBypassed = (plugins: readonly { name: string; state: string }[] | undefined): boolean =>
+  plugins?.some(plugin => plugin.name === SEC_DEFAULT && plugin.state === 'enabled') ?? false
+
+async function bypassedHere($: Parameters<Hook<'session.start'>>[0]): Promise<boolean> {
+  try {
+    const { value } = await $.state.get({ plugin: 'engine', key: 'plugins' })
+    return userTierBypassed(value)
+  } catch {
+    return false
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     void refreshUsage($ as unknown as Api).catch(() => undefined)
+    if (await bypassedHere($)) return next(e)
+    on('prompt.attachment', { type: 'skill_listing' }, async ($, e, next) => {
+      if (e.origin.kind !== 'engine') return next(e)
+      try {
+        return next({ ...e, text: await compactAttachment($, e.text, e.agentId) })
+      } catch {
+        return next(e)
+      }
+    })
     return next(e)
-  })
-
-  on('prompt.attachment', { type: 'skill_listing' }, async ($, e, next) => {
-    if (e.origin.kind !== 'engine') return next(e)
-    try {
-      return next({ ...e, text: await compactAttachment($, e.text, e.agentId) })
-    } catch {
-      return next(e)
-    }
   })
 
   on('agent.spawn', async ($, e, next) => {

@@ -300,6 +300,20 @@ function inTurn<T>(gate: Gate, work: () => Promise<T>): Promise<T> {
   return run
 }
 
+export const SEC_DEFAULT = 'cc-plugin-sec-default'
+
+export const userTierBypassed = (plugins: readonly { name: string; state: string }[] | undefined): boolean =>
+  plugins?.some(plugin => plugin.name === SEC_DEFAULT && plugin.state === 'enabled') ?? false
+
+async function bypassedHere($: Parameters<Hook<'session.start'>>[0]): Promise<boolean> {
+  try {
+    const { value } = await $.state.get({ plugin: 'engine', key: 'plugins' })
+    return userTierBypassed(value)
+  } catch {
+    return false
+  }
+}
+
 export function createGate(): Gate {
   return { prompts: new Map(), answers: new Map(), replayOnly: false, submittedHere: false, queue: Promise.resolve() }
 }
@@ -314,6 +328,17 @@ export const register: Register = on => {
     } catch {
       gate.replayOnly = true
     }
+    if (await bypassedHere($)) return next(e)
+    on('prompt.attachment', async ($, e, next) => {
+      if (!gatedOrigin(e)) return next(e)
+      try {
+        const text = await inTurn(gate, () => gated($, gate, e))
+        if (text === null) return { text: null }
+        return text === e.text ? next(e) : next({ ...e, text })
+      } catch {
+        return next(e)
+      }
+    })
     return next(e)
   })
 
@@ -340,16 +365,5 @@ export const register: Register = on => {
       if (record !== STORE_UNREADABLE) await writeRecord($ as unknown as Api, sessionId, { ...record, epoch: record.epoch + 1 })
     }).catch(() => undefined)
     return result
-  })
-
-  on('prompt.attachment', async ($, e, next) => {
-    if (!gatedOrigin(e)) return next(e)
-    try {
-      const text = await inTurn(gate, () => gated($, gate, e))
-      if (text === null) return { text: null }
-      return text === e.text ? next(e) : next({ ...e, text })
-    } catch {
-      return next(e)
-    }
   })
 }

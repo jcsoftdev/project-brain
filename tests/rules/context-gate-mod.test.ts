@@ -18,6 +18,7 @@ interface ModModule {
   parseConfig(text: string): { enabled: boolean; allow: string[] };
   parseVerdict(stdout: string, count: number): { keep: boolean[]; scores: Array<number | null> } | null;
   register(on: (event: string, ...rest: any[]) => { catch: (fn: Handler) => void }): void;
+  userTierBypassed(plugins: Array<{ name: string; state: string }> | undefined): boolean;
 }
 
 const MOD_PATH = join(import.meta.dir, "../../templates/claude-tui/context-gate/hooks/register.tsx");
@@ -58,6 +59,7 @@ function harness(opts: {
   process?: Process;
   storeFails?: boolean;
   storeReadFails?: boolean;
+  plugins?: Array<{ name: string; scope: string; state: string }>;
 }) {
   const handlers = new Map<string, Handler>();
   const runs: Array<{ argv: string[]; stdin?: string }> = [];
@@ -76,6 +78,7 @@ function harness(opts: {
     },
     clock: { now: async () => NOW },
     session: { id: async () => proc.sessionId!, turns: async () => proc.turns },
+    state: { get: async () => ({ value: opts.plugins, version: 1 }) },
     store: {
       get: async (key: string) => {
         if (opts.storeReadFails) throw new Error("store unreadable");
@@ -104,10 +107,35 @@ function harness(opts: {
   const start = () => call("session.start", { cwd: "/p", surface: null, isInteractive: false });
   const submit = (text: string) => call("prompt.submit", { text });
   const attach = (e: any) => call("prompt.attachment", e, async (x) => ({ text: x.text }));
-  return { call, start, submit, attach, runs, files, store, proc };
+  const hooked = (event: string) => handlers.has(event);
+  return { call, start, submit, attach, hooked, runs, files, store, proc };
 }
 
 const firstRun = (cli = DROP_ALL, store = new Map<string, unknown>()) => harness({ cli, store });
+
+describe("where sec-default is seated", () => {
+  const seated = [{ name: "cc-plugin-sec-default", scope: "builtin", state: "enabled" }];
+
+  it("hooks no attachment, since sec-default sends it past the user tier", async () => {
+    const h = harness({ cli: DROP_ALL, plugins: seated });
+    await h.start();
+    expect(h.hooked("prompt.attachment")).toBe(false);
+  });
+
+  it("hooks attachments where sec-default is absent or off", async () => {
+    for (const plugins of [undefined, [{ ...seated[0]!, state: "disabled" }]]) {
+      const h = harness({ cli: DROP_ALL, plugins });
+      await h.start();
+      expect(h.hooked("prompt.attachment")).toBe(true);
+    }
+  });
+
+  it("reads only an enabled sec-default as a bypass", () => {
+    expect(mod.userTierBypassed(seated)).toBe(true);
+    expect(mod.userTierBypassed([{ ...seated[0]!, state: "disabled" }])).toBe(false);
+    expect(mod.userTierBypassed(undefined)).toBe(false);
+  });
+});
 
 describe("splitAttachment", () => {
   it("keeps the engine's frame, gives each allowlisted run its own piece, and joins back to the same text", () => {
