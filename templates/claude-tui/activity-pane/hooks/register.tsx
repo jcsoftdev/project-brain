@@ -904,7 +904,7 @@ export const diffKeys = (base: string): string => `<C-\\><C-n>:${diffCommand(bas
 export type EditorRequest = { top: string; path: string; base: string; editor: EditorState }
 export type EditorOutcome = { ok: boolean; message?: string; editor?: EditorState }
 
-const ENV_NAMES = ['TMPDIR', 'XDG_RUNTIME_DIR', 'SUPACODE_SOCKET_PATH', 'TMUX'] as const
+const ENV_NAMES = ['TMPDIR', 'XDG_RUNTIME_DIR', 'SUPACODE_SOCKET_PATH', 'TMUX', 'T_SESSION_ID'] as const
 
 const readEnv = async (run: Run): Promise<Record<(typeof ENV_NAMES)[number], string>> => {
   const values = await Promise.all(ENV_NAMES.map(name => quietly(run, ['printenv', name])))
@@ -921,6 +921,12 @@ export const openInEditor = async (run: Run, exists: (path: string) => Promise<b
   if (!SAFE_BASE.test(request.base)) return { ok: false, message: 'Referencia de git no válida.' }
   const file = `${request.top}/${request.path}`
   const env = await readEnv(run)
+
+  if (env.T_SESSION_ID !== '') {
+    const view = ['jt', 'files', '--session', env.T_SESSION_ID, ...(request.base === 'HEAD' ? ['--diff'] : []), file]
+    const viewed = await quietly(run, view)
+    if (viewed?.exitCode === 0) return { ok: true, editor: request.editor }
+  }
 
   let dir = request.editor.dir
   if (dir !== '' && !(await isPrivateDir(run, dir))) dir = ''

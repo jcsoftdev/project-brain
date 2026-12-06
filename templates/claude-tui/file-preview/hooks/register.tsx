@@ -62,6 +62,7 @@ type Env = {
   XDG_RUNTIME_DIR?: string
   USER?: string
   HOME?: string
+  T_SESSION_ID?: string
 }
 
 const readEnv = async ($: Api): Promise<Env> => ({
@@ -77,6 +78,7 @@ const readEnv = async ($: Api): Promise<Env> => ({
   XDG_RUNTIME_DIR: await $.env.get('XDG_RUNTIME_DIR'),
   USER: await $.env.get('USER'),
   HOME: await $.env.get('HOME'),
+  T_SESSION_ID: await $.env.get('T_SESSION_ID'),
 })
 
 /** `$.process.run` kills the child when `timeoutMs` passes and rejects; a rejection reads as no answer. */
@@ -195,6 +197,15 @@ const thumbnail = async ($: Api, env: Env, target: Resolved, isCurrent: () => bo
   return made?.exitCode === 0 && (await $.fs.exists(out).catch(() => false)) ? out : undefined
 }
 
+/** Inside jterm every file opens in jterm's own file viewer. */
+const viewInJterm = async ($: Api, env: Env, real: string, line?: number): Promise<boolean> => {
+  if ((env.T_SESSION_ID ?? '') === '') return false
+  const argv = ['jt', 'files', '--session', env.T_SESSION_ID ?? '']
+  if (line !== undefined && line > 0) argv.push('--line', String(line))
+  argv.push(real)
+  return (await run($, argv, LAUNCH_TIMEOUT_MS))?.exitCode === 0
+}
+
 const openWithSystem = async ($: Api, real: string): Promise<boolean> => {
   const { platform } = await $.session.info()
   if (platform !== 'macos') return false
@@ -211,6 +222,7 @@ const previewFile = async ($: Api, target: Target, surface: string): Promise<voi
     const env = await readEnv($)
     const found = await resolveTarget($, env, target.path)
     if (typeof found === 'string') return tell($, found)
+    if (await viewInJterm($, env, found.real, target.line)) return
     const title = baseName(found.real)
 
     if (found.kind !== 'text') {
@@ -250,6 +262,7 @@ const openFile = async ($: Api, target: Target): Promise<void> => {
   const env = await readEnv($)
   const found = await resolveTarget($, env, target.path)
   if (typeof found === 'string') return tell($, found)
+  if (await viewInJterm($, env, found.real, target.line)) return
   if (found.kind !== 'text') {
     if (!(await openWithSystem($, found.real))) tell($, 'no viewer for this file here')
     return
