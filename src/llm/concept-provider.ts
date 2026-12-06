@@ -142,7 +142,7 @@ export const EMBED_YIELD_BUDGET_MS = 30_000;
 const EMBED_YIELD_POLL_MS = 2_000;
 
 export interface YieldToEmbedsOptions {
-  /** Resolves the live embed-lock holder's pid, or null when nobody is embedding. */
+  /** Resolves the pid of a live indexing run, or null when nobody is indexing. */
   embedHolder: () => Promise<number | null>;
   budgetMs?: number;
   pollMs?: number;
@@ -151,12 +151,11 @@ export interface YieldToEmbedsOptions {
 }
 
 /**
- * Lets sync's embeds go first on a shared Ollama, without holding the embed lock.
+ * Lets sync's embeds go first on a shared Ollama, without taking an embed turn.
  *
- * Holding it would make every other worktree's hook sync queue behind minutes of
- * generation, and the holder must then drain their queued syncs — a job for
- * sync, not for a docs writer. So before each call this waits while someone is
- * embedding, against one small budget for the whole run; past it, the remaining
+ * Taking one would put minutes of generation between two batches of every
+ * indexing run on the machine. So before each call this waits while a run is
+ * indexing, against one small budget for the whole run; past it, the remaining
  * modules are skipped and picked up by the module's next commit.
  */
 export function yieldToEmbeds(llm: LlmClient, opts: YieldToEmbedsOptions): LlmClient {
@@ -185,10 +184,8 @@ export function yieldToEmbeds(llm: LlmClient, opts: YieldToEmbedsOptions): LlmCl
   };
 }
 
-/** The embed lock's live holder, or null. A record left by a dead process is nobody. */
 export async function liveEmbedHolder(dataDir: string = DATA_DIR): Promise<number | null> {
-  const { readEmbedLockHolder } = await import("../commands/embed-lock.js");
-  const { defaultIsAlive } = await import("../commands/sync-lock.js");
-  const holder = await readEmbedLockHolder(dataDir);
-  return holder && defaultIsAlive(holder.pid) ? holder.pid : null;
+  const { liveEmbedRuns } = await import("../commands/embed-lock.js");
+  const [run] = await liveEmbedRuns(dataDir);
+  return run?.pid ?? null;
 }

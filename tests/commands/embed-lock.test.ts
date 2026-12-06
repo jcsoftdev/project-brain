@@ -1,291 +1,425 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acquireEmbedLock,
-  embedLockPath,
-  runWithEmbedLock,
-  markEmbedPending,
-  pendingEmbedRoots,
+  withEmbedTurns,
+  embedTurnLockPath,
+  liveEmbedRuns,
   resolveEmbedLockWaitMs,
+  formatWaitMessage,
+  EmbedTurnTimeoutError,
   EMBED_LOCK_WAIT_MS,
+  EMBED_WAITING_TICKETS_DIR,
+  EMBED_LIVE_RUNS_DIR,
+  EMBED_TURN_ABANDONED_AFTER_MS,
+  EMBED_TICKET_HEARTBEAT_LOST_AFTER_MS,
+  EMBED_RUN_HEARTBEAT_LOST_AFTER_MS,
+  type EmbedTurnsOptions,
 } from "../../src/commands/embed-lock.js";
-import { SYNC_LOCK_STALE_MS } from "../../src/commands/sync-lock.js";
+import { acquirePidFileLock } from "../../src/commands/sync-lock.js";
+import { liveEmbedHolder } from "../../src/llm/concept-provider.js";
+import type { EmbeddingClient } from "../../src/types.js";
+
+const DEAD_PID = 999_999;
+const FAST_POLL_MS = 2;
 
 let dataDir: string;
+let alivePids: Set<number>;
 
 beforeEach(() => {
-  dataDir = mkdtempSync(join(tmpdir(), "brain-embed-lock-"));
+  dataDir = mkdtempSync(join(tmpdir(), "brain-embed-turns-"));
+  alivePids = new Set();
 });
 
 afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => (resolve = r));
-  return { promise, resolve };
+const jsonFilesIn = (dir: string): string[] =>
+  existsSync(join(dataDir, dir)) ? readdirSync(join(dataDir, dir)).filter((n) => n.endsWith(".json")) : [];
+const waitingTickets = (): string[] => jsonFilesIn(EMBED_WAITING_TICKETS_DIR);
+const liveRunRecords = (): string[] => jsonFilesIn(EMBED_LIVE_RUNS_DIR);
+
+function processOptions(pid: number, overrides: Partial<EmbedTurnsOptions> = {}): EmbedTurnsOptions {
+  alivePids.add(pid);
+  return { dataDir, root: `/project-${pid}`, pid, isAlive: (p) => alivePids.has(p), pollMs: FAST_POLL_MS, ...overrides };
 }
 
-describe("runWithEmbedLock — two concurrent foreground syncs", () => {
-  it("runs them one after the other, and the second announces the wait once", async () => {
-    let active = 0;
-    let maxActive = 0;
-    const order: string[] = [];
-    const gate = deferred();
-    const run = async (root: string) => {
-      active++;
-      maxActive = Math.max(maxActive, active);
-      order.push(`start ${root}`);
-      if (root === "/a") await gate.promise;
-      order.push(`end ${root}`);
-      active--;
-      return 0;
-    };
-    const waits: unknown[] = [];
+function fakeClock(start = 1_000_000) {
+  let t = start;
+  const slept: number[] = [];
+  return {
+    now: () => t,
+    sleep: async (ms: number) => {
+      slept.push(ms);
+      t += ms;
+    },
+    slept,
+    elapsed: () => t - start,
+  };
+}
 
-    const first = runWithEmbedLock({ dataDir, root: "/a", coalesce: false, run });
-    await new Promise((r) => setTimeout(r, 20));
-    const second = runWithEmbedLock({
-      dataDir,
-      root: "/b",
-      coalesce: false,
-      run,
-      pollMs: 5,
-      timeoutMs: 5_000,
-      onWait: (holder) => waits.push(holder),
+const neverSleeps = async (): Promise<void> => {
+  throw new Error("a batch that should not have waited slept");
+};
+
+async function untilTicketsWaiting(count: number): Promise<void> {
+  while (waitingTickets().length !== count) await new Promise((r) => setTimeout(r, 1));
+}
+
+function writeTicket(ticket: { pid: number; runLastServedAt: number; createdAt: number; heartbeatAt: number }): void {
+  mkdirSync(join(dataDir, EMBED_WAITING_TICKETS_DIR), { recursive: true });
+  const id = `planted-${ticket.pid}`;
+  writeFileSync(
+    join(dataDir, EMBED_WAITING_TICKETS_DIR, `${ticket.pid}-${id}.json`),
+    JSON.stringify({ id, root: "/planted", ...ticket })
+  );
+}
+
+function writeRunRecord(pid: number, heartbeatAt: number): void {
+  mkdirSync(join(dataDir, EMBED_LIVE_RUNS_DIR), { recursive: true });
+  writeFileSync(
+    join(dataDir, EMBED_LIVE_RUNS_DIR, `${pid}-planted.json`),
+    JSON.stringify({ id: "planted", pid, root: "/planted", heartbeatAt })
+  );
+}
+
+function interleavingRuns(batchesPerRun: Record<string, number>) {
+  const remaining = { ...batchesPerRun };
+  const served: string[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const othersStillOwedABatch = (name: string): number =>
+    Object.entries(remaining).filter(([other, left]) => other !== name && left > 0).length;
+
+  const run = (name: string, pid: number) =>
+    withEmbedTurns(processOptions(pid), async (turns) => {
+      const batches = remaining[name];
+      for (let i = 0; i < batches; i++) {
+        await turns.take(async () => {
+          remaining[name]--;
+          maxInFlight = Math.max(maxInFlight, ++inFlight);
+          served.push(name);
+          await untilTicketsWaiting(othersStillOwedABatch(name));
+          inFlight--;
+        });
+      }
     });
-    await new Promise((r) => setTimeout(r, 40));
-    gate.resolve();
 
-    const [a, b] = await Promise.all([first, second]);
-    expect(a.kind).toBe("ran");
-    expect(b.kind).toBe("ran");
-    expect(maxActive).toBe(1);
-    expect(order).toEqual(["start /a", "end /a", "start /b", "end /b"]);
-    expect(waits).toHaveLength(1);
-    expect(waits[0]).toMatchObject({ pid: process.pid });
-    expect(existsSync(embedLockPath(dataDir))).toBe(false);
+  return { run, served, maxInFlight: () => maxInFlight };
+}
+
+async function untilServed(served: string[], count: number): Promise<void> {
+  while (served.length < count) await new Promise((r) => setTimeout(r, 1));
+}
+
+describe("withEmbedTurns — runs sharing the embedder", () => {
+  it("alternates two runs batch by batch instead of finishing one first", async () => {
+    const { run, served, maxInFlight } = interleavingRuns({ a: 3, b: 3 });
+
+    const a = run("a", 101);
+    await untilServed(served, 1);
+    const b = run("b", 102);
+    await Promise.all([a, b]);
+
+    expect(served).toEqual(["a", "b", "a", "b", "a", "b"]);
+    expect(maxInFlight()).toBe(1);
+    expect(existsSync(embedTurnLockPath(dataDir))).toBe(false);
+    expect(waitingTickets()).toEqual([]);
+    expect(liveRunRecords()).toEqual([]);
   });
 
-  it("gives up after the bounded wait instead of queueing forever", async () => {
-    await acquireEmbedLock({ dataDir, pid: 4242, isAlive: () => true });
-    let ran = false;
+  it("serves three runs round-robin, and lets a short run leave while a long one continues", async () => {
+    const { run, served, maxInFlight } = interleavingRuns({ long: 4, b: 2, c: 2 });
 
-    const outcome = await runWithEmbedLock({
-      dataDir,
-      root: "/b",
-      coalesce: false,
-      isAlive: () => true,
-      pollMs: 5,
-      timeoutMs: 30,
-      run: async () => {
-        ran = true;
-        return 0;
-      },
-    });
+    const long = run("long", 101);
+    await untilServed(served, 1);
+    const b = run("b", 102);
+    await untilTicketsWaiting(1);
+    await new Promise((r) => setTimeout(r, 5));
+    const c = run("c", 103);
+    await Promise.all([long, b, c]);
 
-    expect(outcome).toEqual({ kind: "timeout", holder: expect.objectContaining({ pid: 4242 }) });
-    expect(ran).toBe(false);
+    expect(served).toEqual(["long", "b", "c", "long", "b", "c", "long", "long"]);
+    expect(maxInFlight()).toBe(1);
   });
-});
 
-describe("runWithEmbedLock — stale lock", () => {
-  it("takes over a lock whose holder died, without waiting", async () => {
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(embedLockPath(dataDir), JSON.stringify({ pid: 999_999, at: Date.now() }));
+  it("announces the wait once per run, naming who is embedding", async () => {
+    const announced: Array<number | null> = [];
+    let finishFirstBatch!: () => void;
+    const firstBatchFinished = new Promise<void>((resolve) => (finishFirstBatch = resolve));
+    let firstBatchStarted!: () => void;
+    const started = new Promise<void>((resolve) => (firstBatchStarted = resolve));
+
+    const a = withEmbedTurns(processOptions(101), (turns) =>
+      turns.take(async () => {
+        firstBatchStarted();
+        await firstBatchFinished;
+      })
+    );
+    await started;
+    const b = withEmbedTurns(processOptions(102, { onFirstWait: (pid) => announced.push(pid) }), async (turns) => {
+      for (let i = 0; i < 3; i++) await turns.take(async () => {});
+    });
+    while (announced.length === 0) await new Promise((r) => setTimeout(r, 1));
+    finishFirstBatch();
+    await Promise.all([a, b]);
+
+    expect(announced).toEqual([101]);
+    expect(formatWaitMessage(101)).toContain("(pid 101)");
+  });
+
+  it("does not delay a run that is alone", async () => {
     let waited = false;
+    let batches = 0;
 
-    const outcome = await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: false,
-      isAlive: (pid) => pid !== 999_999,
-      onWait: () => (waited = true),
-      run: async () => {
-        expect(JSON.parse(readFileSync(embedLockPath(dataDir), "utf-8")).pid).toBe(process.pid);
-        return 0;
-      },
-    });
+    await withEmbedTurns(
+      processOptions(101, { sleep: neverSleeps, onFirstWait: () => (waited = true) }),
+      async (turns) => {
+        for (let i = 0; i < 5; i++) {
+          await turns.take(async () => {
+            batches++;
+            expect(waitingTickets()).toEqual([]);
+          });
+        }
+      }
+    );
 
-    expect(outcome.kind).toBe("ran");
+    expect(batches).toBe(5);
     expect(waited).toBe(false);
   });
 
-  it("takes over a lock past the stale window even when its pid looks alive", async () => {
-    writeFileSync(embedLockPath(dataDir), JSON.stringify({ pid: 4242, at: Date.now() - SYNC_LOCK_STALE_MS - 1 }));
-
-    const lock = await acquireEmbedLock({ dataDir, pid: 7, isAlive: () => true });
-
-    expect(lock).not.toBeNull();
-    expect(JSON.parse(readFileSync(embedLockPath(dataDir), "utf-8")).pid).toBe(7);
+  it("frees the turn when a batch throws", async () => {
+    await withEmbedTurns(processOptions(101, { sleep: neverSleeps }), async (turns) => {
+      await expect(
+        turns.take(async () => {
+          throw new Error("embedder exploded");
+        })
+      ).rejects.toThrow("embedder exploded");
+      expect(existsSync(embedTurnLockPath(dataDir))).toBe(false);
+      expect(await turns.take(async () => "next batch")).toBe("next batch");
+    });
   });
 
-  it("lets exactly one of several contenders take over the same dead holder", async () => {
-    writeFileSync(embedLockPath(dataDir), JSON.stringify({ pid: 999_999, at: Date.now() }));
-    const isAlive = (pid: number) => pid !== 999_999;
+  it("removes its presence record when the run throws", async () => {
+    await expect(
+      withEmbedTurns(processOptions(101), async () => {
+        expect(liveRunRecords()).toHaveLength(1);
+        throw new Error("sync failed");
+      })
+    ).rejects.toThrow("sync failed");
 
-    const results = await Promise.all(
-      [11, 12, 13, 14, 15].map((pid) => acquireEmbedLock({ dataDir, pid, isAlive }))
-    );
-
-    expect(results.filter((l) => l !== null)).toHaveLength(1);
+    expect(liveRunRecords()).toEqual([]);
   });
 });
 
-describe("runWithEmbedLock — coalescing hook-triggered runs", () => {
-  it("queues a changed-only run behind the holder, which runs it once at the end", async () => {
-    const calls: Array<[string, boolean]> = [];
-    const gate = deferred();
-    const run = async (root: string, changedOnly: boolean) => {
-      calls.push([root, changedOnly]);
-      if (root === "/a" && calls.length === 1) await gate.promise;
-      return 0;
+describe("withEmbedTurns — crashed or wedged peers", () => {
+  it("takes over the turn of a holder that died mid-batch", async () => {
+    await acquirePidFileLock(embedTurnLockPath(dataDir), { pid: DEAD_PID, isAlive: () => true });
+
+    const result = await withEmbedTurns(processOptions(101, { sleep: neverSleeps }), (turns) =>
+      turns.take(async () => "embedded")
+    );
+
+    expect(result).toBe("embedded");
+  });
+
+  it("lets exactly one of several runs at a time through a dead holder's turn", async () => {
+    await acquirePidFileLock(embedTurnLockPath(dataDir), { pid: DEAD_PID, isAlive: () => true });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let embedded = 0;
+
+    await Promise.all(
+      [11, 12, 13, 14, 15].map((pid) =>
+        withEmbedTurns(processOptions(pid), (turns) =>
+          turns.take(async () => {
+            maxInFlight = Math.max(maxInFlight, ++inFlight);
+            await new Promise((r) => setTimeout(r, 5));
+            inFlight--;
+            embedded++;
+          })
+        )
+      )
+    );
+
+    expect(embedded).toBe(5);
+    expect(maxInFlight).toBe(1);
+  });
+
+  it("is not held back by the ticket of a waiter that died", async () => {
+    writeTicket({ pid: DEAD_PID, runLastServedAt: 0, createdAt: 1, heartbeatAt: Date.now() });
+
+    const result = await withEmbedTurns(processOptions(101, { sleep: neverSleeps }), (turns) =>
+      turns.take(async () => "embedded")
+    );
+
+    expect(result).toBe("embedded");
+    expect(waitingTickets()).toEqual([]);
+  });
+
+  it("skips a waiter at the head of the queue that stopped polling, once its heartbeat is lost", async () => {
+    const clock = fakeClock();
+    const stoppedPid = 4242;
+    alivePids.add(stoppedPid);
+    writeTicket({ pid: stoppedPid, runLastServedAt: 0, createdAt: 1, heartbeatAt: clock.now() });
+
+    const result = await withEmbedTurns(processOptions(101, { ...clock, pollMs: 1_000 }), (turns) =>
+      turns.take(async () => "embedded")
+    );
+
+    expect(result).toBe("embedded");
+    expect(clock.elapsed()).toBeGreaterThan(EMBED_TICKET_HEARTBEAT_LOST_AFTER_MS);
+    expect(clock.elapsed()).toBeLessThan(EMBED_TICKET_HEARTBEAT_LOST_AFTER_MS + 5_000);
+  });
+
+  it("fails the batch with a clear error when its turn never comes within the wait", async () => {
+    const clock = fakeClock();
+    const wedgedPid = 4242;
+    alivePids.add(wedgedPid);
+    await acquirePidFileLock(embedTurnLockPath(dataDir), { pid: wedgedPid, isAlive: () => true, now: clock.now });
+    const announced: Array<number | null> = [];
+    let embedded = false;
+
+    const failure = await withEmbedTurns(
+      processOptions(101, { ...clock, pollMs: 100, perBatchWaitMs: 1_000, onFirstWait: (pid) => announced.push(pid) }),
+      (turns) =>
+        turns
+          .take(async () => {
+            embedded = true;
+          })
+          .catch((err: unknown) => err)
+    );
+
+    expect(failure).toBeInstanceOf(EmbedTurnTimeoutError);
+    expect((failure as EmbedTurnTimeoutError).aheadPid).toBe(wedgedPid);
+    expect((failure as Error).message).toMatch(/waited 1s for a turn to embed .*\(pid 4242\).*BRAIN_EMBED_LOCK_WAIT_MS/);
+    expect(embedded).toBe(false);
+    expect(clock.elapsed()).toBe(1_000);
+    expect(announced).toEqual([wedgedPid]);
+    expect(waitingTickets()).toEqual([]);
+  });
+
+  it("takes over a turn that a live holder has kept past the abandonment age", async () => {
+    const clock = fakeClock();
+    const wedgedPid = 4242;
+    alivePids.add(wedgedPid);
+    await acquirePidFileLock(embedTurnLockPath(dataDir), { pid: wedgedPid, isAlive: () => true, now: clock.now });
+
+    const result = await withEmbedTurns(
+      processOptions(101, { ...clock, pollMs: 10_000, perBatchWaitMs: EMBED_LOCK_WAIT_MS }),
+      (turns) => turns.take(async () => "embedded")
+    );
+
+    expect(result).toBe("embedded");
+    expect(clock.elapsed()).toBeGreaterThan(EMBED_TURN_ABANDONED_AFTER_MS);
+    expect(clock.elapsed()).toBeLessThan(EMBED_LOCK_WAIT_MS);
+  });
+});
+
+describe("indexing-run presence", () => {
+  it("reports a run as live between its batches, when nobody holds the turn", async () => {
+    expect(await liveEmbedHolder(dataDir)).toBeNull();
+
+    await withEmbedTurns({ dataDir, root: "/a" }, async (turns) => {
+      await turns.take(async () => {});
+      expect(existsSync(embedTurnLockPath(dataDir))).toBe(false);
+      expect(await liveEmbedHolder(dataDir)).toBe(process.pid);
+      await turns.take(async () => {});
+      expect(await liveEmbedHolder(dataDir)).toBe(process.pid);
+    });
+
+    expect(await liveEmbedHolder(dataDir)).toBeNull();
+  });
+
+  it("treats the record of a dead run as nobody and removes it", async () => {
+    writeRunRecord(DEAD_PID, Date.now());
+
+    expect(await liveEmbedHolder(dataDir)).toBeNull();
+    expect(liveRunRecords()).toEqual([]);
+  });
+
+  it("treats a record whose heartbeat is lost as nobody, even with a live pid", async () => {
+    const now = Date.now();
+    writeRunRecord(process.pid, now - EMBED_RUN_HEARTBEAT_LOST_AFTER_MS - 1);
+
+    expect(await liveEmbedRuns(dataDir, { now: () => now })).toEqual([]);
+  });
+
+  it("re-stamps its record while the run lasts", async () => {
+    const clock = fakeClock();
+
+    await withEmbedTurns(processOptions(101, { now: clock.now, runHeartbeatMs: 1 }), async () => {
+      const [first] = await liveEmbedRuns(dataDir, { isAlive: () => true, now: clock.now });
+      await clock.sleep(60_000);
+      await new Promise((r) => setTimeout(r, 30));
+      const [later] = await liveEmbedRuns(dataDir, { isAlive: () => true, now: clock.now });
+      expect(later.heartbeatAt - first.heartbeatAt).toBe(60_000);
+    });
+  });
+});
+
+describe("takingTurns — the gated embedding client", () => {
+  class CountingClient implements EmbeddingClient {
+    readonly dim = 3;
+    readonly model = "fake-model";
+    #calls = 0;
+    resets = 0;
+    constructor(private readonly onEmbed: () => Promise<void>) {}
+    async embed(texts: string[]): Promise<number[][] | null> {
+      this.#calls++;
+      await this.onEmbed();
+      return texts.map(() => [this.#calls, 0, 0]);
+    }
+    async isAvailable(): Promise<boolean> {
+      return this.#calls >= 0;
+    }
+    reset(): void {
+      this.resets++;
+    }
+  }
+
+  it("embeds under the turn and forwards everything else to the real client", async () => {
+    const heldDuringEmbed: boolean[] = [];
+    const client = new CountingClient(async () => {
+      heldDuringEmbed.push(existsSync(embedTurnLockPath(dataDir)));
+    });
+
+    await withEmbedTurns(processOptions(101), async (turns) => {
+      const gated = turns.takingTurns(client);
+
+      expect(gated.dim).toBe(3);
+      expect(gated.model).toBe("fake-model");
+      expect(await gated.isAvailable()).toBe(true);
+      expect(await gated.embed(["x", "y"])).toEqual([[1, 0, 0], [1, 0, 0]]);
+      gated.reset?.();
+    });
+
+    expect(heldDuringEmbed).toEqual([true]);
+    expect(client.resets).toBe(1);
+    expect(existsSync(embedTurnLockPath(dataDir))).toBe(false);
+  });
+
+  it("never lets two runs' clients embed at the same time", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const slowEmbed = async () => {
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
     };
 
-    const holder = runWithEmbedLock({ dataDir, root: "/a", coalesce: true, run });
-    await new Promise((r) => setTimeout(r, 20));
+    await Promise.all(
+      [101, 102, 103].map((pid) =>
+        withEmbedTurns(processOptions(pid), async (turns) => {
+          const gated = turns.takingTurns(new CountingClient(slowEmbed));
+          for (let i = 0; i < 4; i++) await gated.embed(["chunk"]);
+        })
+      )
+    );
 
-    const queued1 = await runWithEmbedLock({ dataDir, root: "/b", coalesce: true, run });
-    const queued2 = await runWithEmbedLock({ dataDir, root: "/b", coalesce: true, run });
-    const queued3 = await runWithEmbedLock({ dataDir, root: "/a", coalesce: true, run });
-    expect(queued1.kind).toBe("queued");
-    expect(queued2.kind).toBe("queued");
-    expect(queued3.kind).toBe("queued");
-    expect(calls).toEqual([["/a", true]]);
-
-    gate.resolve();
-    const outcome = await holder;
-
-    expect(outcome.kind).toBe("ran");
-    if (outcome.kind !== "ran") return;
-    expect(outcome.drained.sort()).toEqual(["/a", "/b"]);
-    expect(calls.slice(1).sort()).toEqual([["/a", true], ["/b", true]]);
-    expect(await pendingEmbedRoots(dataDir)).toEqual([]);
-    expect(existsSync(embedLockPath(dataDir))).toBe(false);
-  });
-
-  it("keeps draining when a pending root fails", async () => {
-    await markEmbedPending(dataDir, "/broken");
-    await markEmbedPending(dataDir, "/fine");
-    const ran: string[] = [];
-
-    const outcome = await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: true,
-      run: async (root) => {
-        ran.push(root);
-        if (root === "/broken") throw new Error("boom");
-        return 0;
-      },
-    });
-
-    expect(outcome).toMatchObject({ kind: "ran", exitCode: 0 });
-    expect(ran.sort()).toEqual(["/a", "/broken", "/fine"]);
-  });
-
-  it("removes a marker only after its root ran, so a crash mid-drain loses nothing", async () => {
-    await markEmbedPending(dataDir, "/b");
-    await markEmbedPending(dataDir, "/c");
-    const seen: Array<[string, string[]]> = [];
-
-    await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: false,
-      run: async () => 0,
-      runPending: async (root) => {
-        seen.push([root, (await pendingEmbedRoots(dataDir)).sort()]);
-        return 0;
-      },
-    });
-
-    // Whichever ran first, both markers were still on disk while it ran.
-    expect(seen[0]![1]).toEqual(["/b", "/c"]);
-    expect(await pendingEmbedRoots(dataDir)).toEqual([]);
-  });
-
-  it("runs a root again when it is re-queued during its own drained run", async () => {
-    await markEmbedPending(dataDir, "/b");
-    const ran: string[] = [];
-
-    await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: false,
-      run: async () => 0,
-      runPending: async (root) => {
-        ran.push(root);
-        if (ran.length === 1) await markEmbedPending(dataDir, "/b");
-        return 0;
-      },
-    });
-
-    expect(ran).toEqual(["/b", "/b"]);
-    expect(await pendingEmbedRoots(dataDir)).toEqual([]);
-  });
-
-  it("drains markers left past the round cap by re-taking the lock after release", async () => {
-    await markEmbedPending(dataDir, "/b");
-    let runs = 0;
-
-    await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: false,
-      run: async () => 0,
-      runPending: async () => {
-        // Re-queue itself five times: more than one hold's three rounds.
-        if (++runs < 5) await markEmbedPending(dataDir, "/b");
-        return 0;
-      },
-    });
-
-    expect(runs).toBe(5);
-    expect(await pendingEmbedRoots(dataDir)).toEqual([]);
-  });
-
-  it("re-stamps the lock on a timer for the whole hold, including the primary run", async () => {
-    const stamps: number[] = [];
-    let clock = 1_000;
-
-    await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: false,
-      refreshMs: 5,
-      now: () => clock,
-      run: async () => {
-        stamps.push(JSON.parse(readFileSync(embedLockPath(dataDir), "utf-8")).at);
-        clock = 2_000;
-        await new Promise((r) => setTimeout(r, 40));
-        stamps.push(JSON.parse(readFileSync(embedLockPath(dataDir), "utf-8")).at);
-        return 0;
-      },
-    });
-
-    expect(stamps).toEqual([1_000, 2_000]);
-  });
-
-  it("routes coalesced roots through runPending when the holder is not a sync", async () => {
-    await markEmbedPending(dataDir, "/b");
-    const pending: string[] = [];
-
-    await runWithEmbedLock({
-      dataDir,
-      root: "/a",
-      coalesce: false,
-      run: async () => 0,
-      runPending: async (root) => {
-        pending.push(root);
-        return 0;
-      },
-    });
-
-    expect(pending).toEqual(["/b"]);
+    expect(maxInFlight).toBe(1);
   });
 });
 

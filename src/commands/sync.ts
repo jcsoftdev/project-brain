@@ -32,6 +32,7 @@ import { ManifestStore } from "../indexer/manifest-store.js";
 import { detectEmbedTuning, type EmbedTuning } from "../embeddings/auto-tune.js";
 import { rescueEmbedPass } from "../embeddings/rescue.js";
 import { routeOkfFile, DEFAULT_OKF_DIR } from "../okf/route.js";
+import type { EmbedTurns } from "./embed-lock.js";
 
 export interface ManifestEntry {
   hash: string;
@@ -1280,33 +1281,20 @@ export async function execute(args: string[]): Promise<void> {
     process.exit(1);
   }
 
-  // One embedding run per machine, across every worktree — see embed-lock.ts.
   const { DATA_DIR } = await import("../constants.js");
-  const {
-    runWithEmbedLock,
-    resolveEmbedLockWaitMs,
-    formatQueuedMessage,
-    formatWaitMessage,
-    formatTimeoutMessage,
-  } = await import("./embed-lock.js");
-  const waitMs = resolveEmbedLockWaitMs();
-  const outcome = await runWithEmbedLock({
-    dataDir: DATA_DIR,
-    root,
-    coalesce: changedOnly,
-    timeoutMs: waitMs,
-    onWait: (holder) => console.log(formatWaitMessage(holder, waitMs)),
-    run: syncOneRoot,
-  });
-  if (outcome.kind === "queued") {
-    console.log(formatQueuedMessage(root, outcome.holder));
-    return;
-  }
-  if (outcome.kind === "timeout") {
-    console.error(formatTimeoutMessage(outcome.holder));
+  const { withEmbedTurns, formatWaitMessage, EmbedTurnTimeoutError } = await import("./embed-lock.js");
+  let exitCode: number;
+  try {
+    exitCode = await withEmbedTurns(
+      { dataDir: DATA_DIR, root, onFirstWait: (aheadPid) => console.log(formatWaitMessage(aheadPid)) },
+      (turns) => syncOneRoot(root, changedOnly, turns)
+    );
+  } catch (err) {
+    if (!(err instanceof EmbedTurnTimeoutError)) throw err;
+    console.error(`Error: ${err.message}`);
     process.exit(1);
   }
-  if (outcome.exitCode !== 0) process.exit(outcome.exitCode);
+  if (exitCode !== 0) process.exit(exitCode);
 }
 
 async function readProjectId(root: string): Promise<string | null> {
@@ -1320,12 +1308,8 @@ async function readProjectId(root: string): Promise<string | null> {
   }
 }
 
-/**
- * Sync one root under its own per-root lock. Resolves to the exit code instead
- * of exiting, because the embed-lock holder also calls it for the roots that
- * coalesced behind it.
- */
-export async function syncOneRoot(root: string, changedOnly: boolean): Promise<number> {
+/** Sync one root under its own per-root lock. Resolves to the exit code instead of exiting. */
+export async function syncOneRoot(root: string, changedOnly: boolean, turns?: EmbedTurns): Promise<number> {
   const { LanceDbStore } = await import("../store/lancedb.js");
 
   const projectId = await readProjectId(root);
@@ -1412,7 +1396,8 @@ export async function syncOneRoot(root: string, changedOnly: boolean): Promise<n
     // total embed failure. An explicit BRAIN_EMBED_MODEL override still wins
     // (deliberate model-switch path).
     const storedMeta = await readTableMeta(DB_PATH, projectId);
-    const embeddings = await createEmbeddingClient(resolveSyncModel({ envModel: process.env.BRAIN_EMBED_MODEL || undefined, storedMeta }), { host: OLLAMA_HOST, autoPull: true });
+    const client = await createEmbeddingClient(resolveSyncModel({ envModel: process.env.BRAIN_EMBED_MODEL || undefined, storedMeta }), { host: OLLAMA_HOST, autoPull: true });
+    const embeddings = turns ? turns.takingTurns(client) : client;
 
     console.log(`Syncing project: ${projectId}\n`);
 

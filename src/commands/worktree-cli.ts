@@ -13,12 +13,12 @@ import {
 
 const VALUE_FLAGS = new Set(["--base", "--branch"]);
 
-/** How long the background sync waits for the embed lock, and then how long its first full index may run. */
+/** How long the background sync's first full index may run, sharing the embedder with whatever else is indexing. */
 export const BACKGROUND_INDEX_WAIT_MS = 2 * 60 * 60_000;
 
 /**
  * Starts the worktree's first sync detached, so `create` returns as soon as the checkout exists.
- * The sync embeds only what the seeded index lacks, waiting its turn for the machine's embed lock.
+ * The sync embeds only what the seeded index lacks, taking turns batch by batch with any other indexing run.
  */
 function selfCommand(args: string[]): string[] {
   const script = process.argv[1];
@@ -33,7 +33,7 @@ function indexInBackground(root: string): string {
       cwd: root,
       stdio: ["ignore", fd, fd],
       detached: true,
-      env: { ...process.env, BRAIN_EMBED_LOCK_WAIT_MS: String(BACKGROUND_INDEX_WAIT_MS), BRAIN_SYNC_TIMEOUT_MS: String(BACKGROUND_INDEX_WAIT_MS) },
+      env: { ...process.env, BRAIN_SYNC_TIMEOUT_MS: String(BACKGROUND_INDEX_WAIT_MS) },
     }).unref();
   } finally {
     closeSync(fd);

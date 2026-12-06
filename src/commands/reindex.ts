@@ -1,4 +1,4 @@
-import { runSync, resolveSyncModel, syncExitCode, syncOneRoot } from "./sync.js";
+import { runSync, resolveSyncModel, syncExitCode } from "./sync.js";
 import { ManifestStore } from "../indexer/manifest-store.js";
 import type { SyncProgress, SyncResult } from "./sync.js";
 import type { EmbeddingClient, VectorStore } from "../types.js";
@@ -106,27 +106,18 @@ export async function execute(args: string[]): Promise<void> {
   const { onProgress, clear } = makeProgressPrinter();
 
   const { DATA_DIR } = await import("../constants.js");
-  const { runWithEmbedLock, resolveEmbedLockWaitMs, formatWaitMessage, formatTimeoutMessage } = await import(
-    "./embed-lock.js"
-  );
-  const waitMs = resolveEmbedLockWaitMs();
-  let startedAt = Date.now();
-  let result: ReindexResult | undefined;
-  const outcome = await runWithEmbedLock({
-    dataDir: DATA_DIR,
-    root,
-    coalesce: false,
-    timeoutMs: waitMs,
-    onWait: (holder) => console.log(formatWaitMessage(holder, waitMs)),
-    run: async () => {
-      startedAt = Date.now();
-      result = await runReindex({ root, projectId, store, embeddings, onProgress });
-      return 0;
-    },
-    runPending: (pending) => syncOneRoot(pending, true),
-  });
-  if (outcome.kind !== "ran" || result === undefined) {
-    console.error(formatTimeoutMessage(outcome.kind === "ran" ? null : outcome.holder));
+  const { withEmbedTurns, formatWaitMessage, EmbedTurnTimeoutError } = await import("./embed-lock.js");
+  const startedAt = Date.now();
+  let result: ReindexResult;
+  try {
+    result = await withEmbedTurns(
+      { dataDir: DATA_DIR, root, onFirstWait: (aheadPid) => console.log(formatWaitMessage(aheadPid)) },
+      (turns) => runReindex({ root, projectId, store, embeddings: turns.takingTurns(embeddings), onProgress })
+    );
+  } catch (err) {
+    if (!(err instanceof EmbedTurnTimeoutError)) throw err;
+    clear();
+    console.error(`\nError: ${err.message}`);
     process.exit(1);
   }
 

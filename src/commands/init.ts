@@ -305,35 +305,24 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
           try { await readFile(legacyManifestPath, "utf-8"); alreadyIndexed = true; } catch {}
         }
 
-        const index = () =>
+        const index = (client: EmbeddingClient) =>
           alreadyIndexed
-            ? runSync({ root, projectId, store, embeddings, onProgress: options.onProgress })
-            : runReindex({ root, projectId, store, embeddings, onProgress: options.onProgress });
+            ? runSync({ root, projectId, store, embeddings: client, onProgress: options.onProgress })
+            : runReindex({ root, projectId, store, embeddings: client, onProgress: options.onProgress });
 
         if (options.indexDeps) {
-          indexStats = await index();
+          indexStats = await index(embeddings);
         } else {
-          // One embedding run per machine — see embed-lock.ts. Injected deps
-          // (tests) never touch the real Ollama, so they skip the machine lock.
           const { DATA_DIR } = await import("../constants.js");
-          const { runWithEmbedLock, resolveEmbedLockWaitMs, formatWaitMessage, formatTimeoutMessage } = await import(
-            "./embed-lock.js"
-          );
-          const { syncOneRoot } = await import("./sync.js");
-          const waitMs = resolveEmbedLockWaitMs();
-          const outcome = await runWithEmbedLock({
-            dataDir: options.dataDir ?? DATA_DIR,
-            root,
-            coalesce: false,
-            timeoutMs: waitMs,
-            onWait: (holder) => console.log(formatWaitMessage(holder, waitMs)),
-            run: async () => {
-              indexStats = await index();
-              return 0;
+          const { withEmbedTurns, formatWaitMessage } = await import("./embed-lock.js");
+          indexStats = await withEmbedTurns(
+            {
+              dataDir: options.dataDir ?? DATA_DIR,
+              root,
+              onFirstWait: (aheadPid) => console.log(formatWaitMessage(aheadPid)),
             },
-            runPending: (pending) => syncOneRoot(pending, true),
-          });
-          if (outcome.kind !== "ran") throw new Error(formatTimeoutMessage(outcome.holder).replace(/^Error: /, ""));
+            (turns) => index(turns.takingTurns(embeddings))
+          );
         }
         indexed = true;
       }
