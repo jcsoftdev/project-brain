@@ -13,7 +13,7 @@ import {
 
 const VALUE_FLAGS = new Set(["--base", "--branch"]);
 
-/** How long the background sync waits for another run's embed lock before giving up. */
+/** How long the background sync waits for the embed lock, and then how long its first full index may run. */
 export const BACKGROUND_INDEX_WAIT_MS = 2 * 60 * 60_000;
 
 /**
@@ -33,7 +33,7 @@ function indexInBackground(root: string): string {
       cwd: root,
       stdio: ["ignore", fd, fd],
       detached: true,
-      env: { ...process.env, BRAIN_EMBED_LOCK_WAIT_MS: String(BACKGROUND_INDEX_WAIT_MS) },
+      env: { ...process.env, BRAIN_EMBED_LOCK_WAIT_MS: String(BACKGROUND_INDEX_WAIT_MS), BRAIN_SYNC_TIMEOUT_MS: String(BACKGROUND_INDEX_WAIT_MS) },
     }).unref();
   } finally {
     closeSync(fd);
