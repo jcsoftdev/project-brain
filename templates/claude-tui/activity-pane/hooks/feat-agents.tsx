@@ -164,6 +164,66 @@ export async function actAgents($: Api, action: AgentsAction): Promise<void> {
 export const keepReport = (all: Record<string, string>, agentId: string, report: string): Record<string, string> =>
   Object.fromEntries([...Object.entries(all).filter(([id]) => id !== agentId), [agentId, report]].slice(-REPORTS_KEPT))
 
+const MODEL_FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'] as const
+const INHERITING_TYPES = new Set(['general-purpose', 'claude'])
+const TAGGED = new RegExp(`^(${MODEL_FAMILIES.join('|')})\\b`, 'i')
+
+/** What an agent definition says about its model: none found, or found with or without a `model` line. */
+export type Definition = { found: false } | { found: true; model?: string }
+
+export type SpawnFacts = { subagentType: string; model?: string; parentModel: string; fork: boolean }
+
+/** The family alias of a model id (`claude-sonnet-5-5` → `sonnet`), or the id itself. */
+export const modelAlias = (model: string): string => MODEL_FAMILIES.find(family => model.toLowerCase().includes(family)) ?? model.trim()
+
+/** The `model:` of an agent file's frontmatter, when it has one. */
+export const frontmatterModel = (text: string): string | undefined => {
+  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
+  const model = head === undefined ? undefined : /^model:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(head)?.[1]
+  return model === '' ? undefined : model
+}
+
+/**
+ * The model a spawn will run on, as far as it is knowable before it starts:
+ * the call's own, then the definition's, then the session's subagent default,
+ * then the parent's. Undefined for a type whose definition was not found.
+ */
+export const predictedModel = (e: SpawnFacts, definition: Definition, subagentDefault: string): string | undefined => {
+  if (e.fork) return e.parentModel
+  if (e.model !== undefined && e.model !== '') return e.model === 'inherit' ? e.parentModel : e.model
+  if (!definition.found && !INHERITING_TYPES.has(e.subagentType)) return undefined
+  const own = definition.found ? definition.model : undefined
+  if (own === 'inherit') return e.parentModel
+  return own ?? (subagentDefault !== '' ? subagentDefault : e.parentModel)
+}
+
+/** Prefixes the task's description with its model, unless it already names one. */
+export const taggedDescription = (description: string, model: string | undefined): string =>
+  model === undefined || TAGGED.test(description.trim()) ? description : `${modelAlias(model)}: ${description}`
+
+const printenv = ($: Api, name: string): Promise<string> =>
+  $.process.run(['/usr/bin/printenv', name]).then(out => out.stdout.trim()).catch(() => '')
+
+const readDefinition = async ($: Api, type: string): Promise<Definition> => {
+  if (type.includes(':') || type.includes('/')) return { found: false }
+  const [cwd, home, configDir] = await Promise.all([$.session.cwd().catch(() => ''), printenv($, 'HOME'), printenv($, 'CLAUDE_CONFIG_DIR')])
+  const userDir = configDir !== '' ? configDir : home === '' ? '' : `${home}/.claude`
+  const candidates = [cwd === '' ? '' : `${cwd}/.claude/agents/${type}.md`, userDir === '' ? '' : `${userDir}/agents/${type}.md`].filter(path => path !== '')
+  for (const path of candidates) {
+    const text = await $.fs.read(path).catch(() => undefined)
+    if (text !== undefined) return { found: true, model: frontmatterModel(text) }
+  }
+  return { found: false }
+}
+
+/** The spawn with its description naming the model it will run on, so the task list shows it. */
+export async function withModelTag<E extends SpawnFacts & { description: string }>($: Api, e: E): Promise<E> {
+  if (TAGGED.test(e.description.trim())) return e
+  const [definition, subagentDefault] = await Promise.all([readDefinition($, e.subagentType), printenv($, 'CLAUDE_CODE_SUBAGENT_MODEL')])
+  const description = taggedDescription(e.description, predictedModel(e, definition, subagentDefault))
+  return description === e.description ? e : { ...e, description }
+}
+
 export const registerAgents = (on: Parameters<Register>[0]): void => {
 }
 

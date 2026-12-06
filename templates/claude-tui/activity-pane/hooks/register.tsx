@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Hook, Register } from 'claude-code'
 import { actAgents, agentChipsGrouped, readAgents, registerAgents, rowsAgentReport } from './feat-agents'
-import { agentsTurnComplete } from './feat-agents'
+import { agentsTurnComplete, withModelTag } from './feat-agents'
 import type { AgentsAction, AgentsPart } from './feat-agents'
 import { footerCi, readCi, registerCi, rowsCi } from './feat-ci'
 import { ciKick, ciSessionStart, ciTurnComplete } from './feat-ci'
@@ -2278,7 +2278,8 @@ export const register: Register = on => {
 
 
   on('agent.spawn', async ($, e, next) => {
-    const spawned = await next(e)
+    const shown = e.workflow !== undefined || e.resume !== undefined ? e : await withModelTag($ as Api, e).catch(() => e)
+    const spawned = await next(shown)
     if (spawned.agentId !== undefined) {
       const record: AgentRecord = {
         id: spawned.agentId,
