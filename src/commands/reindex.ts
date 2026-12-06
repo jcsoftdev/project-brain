@@ -1,10 +1,11 @@
 import { runSync, resolveSyncModel, syncExitCode, syncOneRoot } from "./sync.js";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GRAPH_DB_FILE } from "../constants.js";
 import { vacuumFile } from "../indexer/vacuum.js";
 import { ManifestStore } from "../indexer/manifest-store.js";
 import type { SyncProgress, SyncResult } from "./sync.js";
-import type { EmbeddingClient, VectorStore } from "../types.js";
+import type { Chunk, EmbeddingClient, VectorStore } from "../types.js";
 
 export interface ReindexOptions {
   /** Absolute path to the project root. */
@@ -27,6 +28,37 @@ export interface ReindexOptions {
 export type ReindexResult = SyncResult;
 
 /**
+ * add_knowledge notes live in the same table as indexed chunks but come from no
+ * file, so the table drop would lose them for good. They are re-embedded with
+ * the reindex's client (the model may have changed); when that fails they are
+ * written next to the manifest instead of being dropped.
+ */
+async function restoreKnowledge(options: {
+  root: string;
+  projectId: string;
+  store: VectorStore;
+  embeddings: EmbeddingClient;
+  knowledge: Array<Omit<Chunk, "vector">>;
+}): Promise<void> {
+  const { root, projectId, store, embeddings, knowledge } = options;
+  if (knowledge.length === 0) return;
+
+  const vectors = await embeddings.embed(knowledge.map((k) => k.content)).catch(() => null);
+  if (vectors && vectors.length === knowledge.length) {
+    await store.upsert(projectId, knowledge.map((k, i) => ({ ...k, vector: vectors[i] })));
+    return;
+  }
+
+  const dir = join(root, ".project-brain");
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, "knowledge-backup.json");
+  await writeFile(path, JSON.stringify(knowledge, null, 2));
+  console.warn(
+    `[project-brain] could not re-embed ${knowledge.length} knowledge notes after reindex; saved them to ${path}`
+  );
+}
+
+/**
  * Core reindex logic — DI-friendly.
  * Drops the project's vector table and clears the manifest so all files are
  * treated as new, then runs a full sync (which also reconciles the graph
@@ -38,6 +70,7 @@ export async function runReindex(options: ReindexOptions): Promise<ReindexResult
   // 1. Drop the vector table: the sync's deletion sweep is manifest-driven and
   //    the manifest is about to be emptied, so rows of files that left scope
   //    would otherwise survive. ensureTable in runSync recreates it with meta.
+  const knowledge = (await store.listKnowledge?.(projectId)) ?? [];
   await store.deleteProject?.(projectId);
 
   // 2. Clear the manifest store so runSync treats all files as new, and give
@@ -52,6 +85,8 @@ export async function runReindex(options: ReindexOptions): Promise<ReindexResult
 
   // 3. Run a full sync — no files will be skipped (all hashes are cleared)
   const result = await runSync({ root, projectId, store, embeddings, onProgress });
+
+  await restoreKnowledge({ root, projectId, store, embeddings, knowledge });
 
   vacuumFile(join(root, ".project-brain", GRAPH_DB_FILE));
 

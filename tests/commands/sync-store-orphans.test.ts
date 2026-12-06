@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { VECTOR_DIM } from "../../src/constants.js";
+import { isKnowledgeId, knowledgeId } from "../../src/store/knowledge.js";
 import { vacuumDb } from "../../src/indexer/vacuum.js";
 import type { EmbeddingClient, VectorStore, Chunk, SearchResult } from "../../src/types.js";
 
@@ -32,7 +33,11 @@ function makeStore(): VectorStore & { data: Map<string, Chunk[]>; dropped: strin
       dropped.push(project);
       return data.delete(project);
     },
-    listSources: async (project) => [...new Set((data.get(project) ?? []).map((c) => c.source))],
+    listSources: async (project) => [
+      ...new Set((data.get(project) ?? []).filter((c) => !isKnowledgeId(c.id)).map((c) => c.source)),
+    ],
+    listKnowledge: async (project) =>
+      (data.get(project) ?? []).filter((c) => isKnowledgeId(c.id)).map(({ vector: _v, ...rest }) => rest),
     listModules: async () => [],
     getModuleChunks: async () => [],
     countChunks: async (project) => (data.get(project) ?? []).length,
@@ -123,6 +128,76 @@ describe("store orphans", () => {
 
     expect(sourcesOf(store, "p")).toContain("node_modules/ghost/index.js");
     expect(sourcesOf(store, "p")).toContain("vendor/gone.md");
+  });
+});
+
+describe("knowledge notes", () => {
+  let dir: string;
+  const note = (source: string): Chunk => ({
+    ...orphanChunk(source),
+    id: knowledgeId(source, "abcdef0123456789"),
+    content: `note about ${source}`,
+  });
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "brain-knowledge-"));
+    await writeFile(join(dir, "keep.md"), "# Keep\n\nKept content.");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("survive a full sync even with a non-file source", async () => {
+    const store = makeStore();
+    const { runSync } = await import("../../src/commands/sync.js");
+    await runSync({ root: dir, projectId: "p", store, embeddings: mockEmbeddings });
+    await store.upsert("p", [note("decision-log"), note("keep.md")]);
+
+    await runSync({ root: dir, projectId: "p", store, embeddings: mockEmbeddings });
+
+    expect(sourcesOf(store, "p")).toContain("decision-log");
+    expect(sourcesOf(store, "p")).toContain("keep.md");
+  });
+
+  it("survive a reindex, re-embedded with the reindex's client", async () => {
+    const store = makeStore();
+    const { runSync } = await import("../../src/commands/sync.js");
+    await runSync({ root: dir, projectId: "p", store, embeddings: mockEmbeddings });
+    await store.upsert("p", [note("decision-log"), note("keep.md")]);
+
+    const embedded: string[][] = [];
+    const embeddings: EmbeddingClient = {
+      ...mockEmbeddings,
+      embed: async (texts) => {
+        embedded.push(texts);
+        return texts.map(() => new Array(VECTOR_DIM).fill(0.5));
+      },
+    };
+    const { runReindex } = await import("../../src/commands/reindex.js");
+    await runReindex({ root: dir, projectId: "p", store, embeddings });
+
+    const notes = (store.data.get("p") ?? []).filter((c) => isKnowledgeId(c.id));
+    expect(notes.map((n) => n.id).sort()).toEqual([note("decision-log").id, note("keep.md").id].sort());
+    expect(notes.every((n) => n.vector[0] === 0.5)).toBe(true);
+  });
+
+  it("are written to a backup file when re-embedding fails", async () => {
+    const store = makeStore();
+    const { runSync } = await import("../../src/commands/sync.js");
+    await runSync({ root: dir, projectId: "p", store, embeddings: mockEmbeddings });
+    await store.upsert("p", [note("decision-log")]);
+
+    let calls = 0;
+    const embeddings: EmbeddingClient = {
+      ...mockEmbeddings,
+      embed: async (texts) => (++calls === 1 ? texts.map(() => new Array(VECTOR_DIM).fill(0.1)) : null),
+    };
+    const { runReindex } = await import("../../src/commands/reindex.js");
+    await runReindex({ root: dir, projectId: "p", store, embeddings });
+
+    const backup = JSON.parse(await Bun.file(join(dir, ".project-brain", "knowledge-backup.json")).text());
+    expect(backup.map((b: Chunk) => b.source)).toEqual(["decision-log"]);
   });
 });
 

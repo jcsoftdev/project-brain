@@ -8,6 +8,7 @@ import {
   TABLE_SUFFIX, VECTOR_DIM,
 } from "../constants.js";
 import { readTableMeta, writeTableMeta } from "./meta.js";
+import { isKnowledgeId } from "./knowledge.js";
 import { buildSourcePredicates } from "./batch-delete.js";
 import type { TableMeta } from "./meta.js";
 import { sanitizeProject } from "./table-name.js";
@@ -437,8 +438,27 @@ export class LanceDbStore implements VectorStore {
   async listSources(project: string): Promise<string[]> {
     const table = await this.getTable(project);
     if (!table) return [];
-    const rows = await table.query().select(["source"]).toArray();
-    return [...new Set(rows.map((r) => r.source as string))];
+    const rows = await table.query().select(["id", "source"]).toArray();
+    return [...new Set(rows.filter((r) => !isKnowledgeId(r.id as string)).map((r) => r.source as string))];
+  }
+
+  async listKnowledge(project: string): Promise<Array<Omit<Chunk, "vector">>> {
+    const table = await this.getTable(project);
+    if (!table) return [];
+    const rows = await table
+      .query()
+      .select(["id", "content", "source", "module", "content_hash", "updated_at"])
+      .toArray();
+    return rows
+      .filter((r) => isKnowledgeId(r.id as string))
+      .map((r) => ({
+        id: r.id as string,
+        content: r.content as string,
+        source: r.source as string,
+        module: r.module as string,
+        content_hash: r.content_hash as string,
+        updated_at: r.updated_at as number,
+      }));
   }
 
   async listModules(project: string): Promise<string[]> {
