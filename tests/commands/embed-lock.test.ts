@@ -369,6 +369,18 @@ describe("withEmbedTurns — a batch longer than the abandonment age", () => {
   });
 });
 
+describe("withEmbedTurns — a refresh in flight when the batch ends", () => {
+  it("never brings the released turn lock back", async () => {
+    await withEmbedTurns(processOptions(101, { turnRefreshMs: 1 }), async (turns) => {
+      for (let i = 0; i < 150; i++) {
+        await turns.take(() => new Promise((r) => setTimeout(r, 3)));
+        await new Promise((r) => setTimeout(r, 5));
+        expect(existsSync(embedTurnLockPath(dataDir))).toBe(false);
+      }
+    });
+  });
+});
+
 describe("tmp files left by crashed writers", () => {
   const plantTmp = (dir: string, name: string, ageMs: number): string => {
     mkdirSync(join(dataDir, dir), { recursive: true });

@@ -207,12 +207,16 @@ function createEmbedTurns(opts: EmbedTurnsOptions): EmbedTurns {
   const turns: EmbedTurns = {
     async take(batch) {
       const lock = (await takeUncontendedTurn()) ?? (await queueForTurn());
-      const keepingTurnFresh = setInterval(() => void lock.refresh(), opts.turnRefreshMs ?? EMBED_TURN_REFRESH_MS);
+      let refreshing: Promise<void> = Promise.resolve();
+      const keepingTurnFresh = setInterval(() => {
+        refreshing = refreshing.then(() => lock.refresh()).catch(() => {});
+      }, opts.turnRefreshMs ?? EMBED_TURN_REFRESH_MS);
       keepingTurnFresh.unref?.();
       try {
         return await batch();
       } finally {
         clearInterval(keepingTurnFresh);
+        await refreshing;
         runLastServedAt = now();
         await lock.release().catch(() => {});
       }
