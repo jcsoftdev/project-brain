@@ -22,11 +22,12 @@ export function isCompiledEntry(main: string): boolean {
   return main.includes("$bunfs") || main.includes("~BUN") || main.includes("%7EBUN");
 }
 
-export type GlobalWriteStep = "skill-refresh" | "config-repair" | "suggest-hook";
+export type GlobalWriteStep = "skill-refresh" | "mod-refresh" | "config-repair" | "suggest-hook";
 
 /** Each step's own opt-out, which beats the force override. */
 const OPT_OUT_ENV: Partial<Record<GlobalWriteStep, string>> = {
   "skill-refresh": "BRAIN_NO_SKILL_REFRESH",
+  "mod-refresh": "BRAIN_NO_MOD_REFRESH",
   "config-repair": "BRAIN_NO_CONFIG_REPAIR",
 };
 

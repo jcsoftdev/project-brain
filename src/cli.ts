@@ -98,6 +98,22 @@ if (!SKIPS_PREAMBLE.includes(command as string) && !WANTS_HELP) {
     }
   }
 
+  if (mayWriteGlobalState("mod-refresh")) {
+    try {
+      const { refreshInstalledMods } = await import("./setup/claude-tui.js");
+      const { join } = await import("node:path");
+      const { homedir } = await import("node:os");
+      const { readFile } = await import("node:fs/promises");
+      const settingsPath = process.env.BRAIN_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
+      const { VERSION } = await import("./constants.js");
+      const refreshed = await refreshInstalledMods(settings, join(homedir(), ".project-brain"), VERSION);
+      if (refreshed.length > 0) {
+        console.error(`  project-brain: refreshed ${refreshed.join(", ")} — restart Claude Code to load them`);
+      }
+    } catch {}
+  }
+
   // Repair host configs still launching the compiled binary through `bun`
   // (written by setup before 0.20.1 — see registrars/repair.ts).
   //
@@ -208,6 +224,9 @@ Commands:
   update             Update project-brain to the latest published version, then re-apply your
                        saved setup selection with the new binary (no prompts)
                        --apply-only  skip the install (after brew/npm upgraded it for you)
+  profile sync       Keep Claude Code config profiles (CLAUDE_CONFIG_DIR) in step with ~/.claude:
+                       settings, MCP servers, shared files and plugins [<dir> | --all] [--quiet]
+                       (run by the default-on SessionStart hook; see profile sync --help)
 
 Knowledge bundles (Open Knowledge Format v0.2 — the *why*, not the *what*):
   okf validate [dir]       Check bundle conformance (SPEC §11). Offline.
@@ -534,6 +553,12 @@ switch (command) {
   case "tool-catalog": {
     const { execute } = await import("./commands/tool-catalog.js");
     await execute(args);
+    break;
+  }
+
+  case "profile": {
+    const { profileCommand } = await import("./commands/profile.js");
+    await profileCommand(args);
     break;
   }
 

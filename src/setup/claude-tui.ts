@@ -2,6 +2,8 @@ import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { READABLE_REPLIES_VERSION } from "../constants.js";
+import { writeFileAtomic } from "../atomic-write.js";
+import { isNewer } from "../notifier.js";
 import pluginJson from "../../templates/claude-tui/activity-pane/.claude-plugin/plugin.json" with { type: "text" };
 import hooksJson from "../../templates/claude-tui/activity-pane/hooks/hooks.json" with { type: "text" };
 // @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
@@ -239,6 +241,28 @@ export async function installMod(settings: Settings | null, dataDir: string, mod
     await writeFile(path, text, "utf8");
   }
   return next;
+}
+
+export const MODS_VERSION_FILE = ".project-brain-version";
+
+export async function refreshInstalledMods(settings: Settings | null, dataDir: string, version: string): Promise<string[]> {
+  if (marketplaceOwnership(settings, dataDir) !== "ours") return [];
+  const versionPath = join(marketplaceDir(dataDir), MODS_VERSION_FILE);
+  const writtenBy = (await readFile(versionPath, "utf8").catch(() => "")).trim();
+  if (isNewer(writtenBy, version)) return [];
+  const installed = installedMods(settings);
+  const refreshed: string[] = [];
+  for (const mod of installed) {
+    if (!existsSync(join(marketplaceDir(dataDir), mod.name))) continue;
+    if ((await modState(settings, dataDir, mod)) !== "stale") continue;
+    for (const [path, text] of Object.entries({ ...sharedFiles(dataDir, installed), ...modFiles(dataDir, mod) })) {
+      if ((await readFile(path, "utf8").catch(() => null)) === text) continue;
+      await writeFileAtomic(path, text);
+    }
+    refreshed.push(mod.name);
+  }
+  if (writtenBy !== version && existsSync(marketplaceDir(dataDir))) await writeFileAtomic(versionPath, `${version}\n`);
+  return refreshed;
 }
 
 /** Runs `claude <args>`; `code` is -1 when the binary could not be started. */

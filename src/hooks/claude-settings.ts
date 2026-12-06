@@ -405,6 +405,30 @@ export function removeMaintenanceHook(existing: object | null): object {
   return { ...base, hooks };
 }
 
+export const PROFILE_SYNC_COMMAND = "project-brain profile sync --hook";
+
+export function upsertProfileSyncHook(existing: object | null): object {
+  const base: Record<string, unknown> =
+    existing !== null && typeof existing === "object" && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
+  addGroup(hooks, "SessionStart", PROFILE_SYNC_COMMAND, {
+    hooks: [{ type: "command", command: PROFILE_SYNC_COMMAND, timeout: 10 }],
+  });
+  return { ...base, hooks };
+}
+
+export function removeProfileSyncHook(existing: object | null): object {
+  const base: Record<string, unknown> =
+    existing !== null && typeof existing === "object" && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
+  dropGroups(hooks, "SessionStart", [PROFILE_SYNC_COMMAND]);
+  return { ...base, hooks };
+}
+
 /**
  * Remove the worktree hooks from a parsed settings object.
  *

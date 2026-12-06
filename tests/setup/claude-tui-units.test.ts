@@ -20,6 +20,7 @@ import {
   SKILL_LISTING_PLUGIN_NAME,
   READABLE_REPLIES_SECTION_ID,
   marketplaceDir,
+  refreshInstalledMods,
 } from "../../src/setup/claude-tui.js";
 import { groupRowsForPrompt } from "../../src/interactive.js";
 
@@ -122,6 +123,45 @@ describe("tui:activity-pane", () => {
     expect(await unit.inspect(ctxFor())).toBe("stale");
     await unit.apply(ctxFor());
     expect(await unit.inspect(ctxFor())).toBe("current");
+  });
+
+  it("refreshInstalledMods rewrites a stale installed mod without touching settings", async () => {
+    await seedSettings(USER_SETTINGS);
+    const unit = unitOf("tui:activity-pane");
+    await unit.apply(ctxFor());
+    const before = await readSettings();
+    const stale = join(marketplaceDir(dataDir), "project-brain-activity", "hooks", "feat-running.tsx");
+    await writeFile(stale, "old");
+
+    expect(await refreshInstalledMods(before, dataDir, "1.0.0")).toEqual(["project-brain-activity"]);
+
+    expect(await readFile(stale, "utf8")).toBe(ACTIVITY_PANE_FILES["hooks/feat-running.tsx"]!);
+    expect(await unit.inspect(ctxFor())).toBe("current");
+    expect(await readSettings()).toEqual(before);
+    expect(await refreshInstalledMods(before, dataDir, "1.0.0")).toEqual([]);
+  });
+
+  it("refreshInstalledMods leaves mods written by a newer binary alone", async () => {
+    await seedSettings(USER_SETTINGS);
+    await unitOf("tui:activity-pane").apply(ctxFor());
+    const settings = await readSettings();
+    await refreshInstalledMods(settings, dataDir, "2.0.0");
+    const stale = join(marketplaceDir(dataDir), "project-brain-activity", "hooks", "feat-running.tsx");
+    await writeFile(stale, "from 2.0.0");
+
+    expect(await refreshInstalledMods(settings, dataDir, "1.9.0")).toEqual([]);
+    expect(await readFile(stale, "utf8")).toBe("from 2.0.0");
+  });
+
+  it("refreshInstalledMods never installs a mod that is not on disk or not ours", async () => {
+    expect(await refreshInstalledMods(USER_SETTINGS, dataDir, "1.0.0")).toEqual([]);
+    const foreign = {
+      ...USER_SETTINGS,
+      extraKnownMarketplaces: { [MARKETPLACE_NAME]: { source: { source: "github", repo: "someone/else" } } },
+      enabledPlugins: { [ACTIVITY_PLUGIN_KEY]: true },
+    };
+    expect(await refreshInstalledMods(foreign, dataDir, "1.0.0")).toEqual([]);
+    expect(existsSync(marketplaceDir(dataDir))).toBe(false);
   });
 
   it("leaves a foreign project-brain marketplace untouched", async () => {

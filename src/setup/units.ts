@@ -691,6 +691,20 @@ export function guidanceUnits(): SetupUnit[] {
     }),
 
     hookUnit({
+      id: "hooks:profile-sync",
+      label: "Claude profile sync",
+      description:
+        "when a session starts, keep every Claude Code profile (CLAUDE_CONFIG_DIR, e.g. ~/.claude-work) in step " +
+        "with ~/.claude: settings, MCP servers, shared skills and plugins; each profile keeps its own changes in profile.json",
+      probe: "project-brain profile sync",
+      strictOf: () => false,
+      load: async () => {
+        const m = await import("../hooks/claude-settings.js");
+        return { upsert: m.upsertProfileSyncHook, remove: m.removeProfileSyncHook };
+      },
+    }),
+
+    hookUnit({
       id: "hooks:session-title",
       label: "Session title hook",
       description: "name and colour the session after the work, once the agent picks them",

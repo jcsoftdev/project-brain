@@ -127,6 +127,7 @@ describe("guidance units", () => {
       "hooks:browser-route",
       "hooks:commit-check",
       "hooks:index-maintenance",
+      "hooks:profile-sync",
       "hooks:report-contract",
       "hooks:routing",
       "hooks:session-title",

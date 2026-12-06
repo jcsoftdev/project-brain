@@ -1,5 +1,5 @@
-import { basename } from "node:path";
 import { DATA_DIR, DB_PATH } from "../constants.js";
+import { spawnDetached } from "../env/self-command.js";
 import { sanitizeProject } from "../store/table-name.js";
 import { autoCompact, defaultAutoCompactDeps, summarize } from "./auto-compact.js";
 
@@ -23,13 +23,7 @@ _QUIET_MINUTES, _RETENTION_MINUTES.`;
 /** Safety net for a detached run: well past the table budget, short of forever. */
 const DETACHED_LIFETIME_MS = 15 * 60 * 1000;
 
-export function backgroundCommand(
-  execPath: string = process.execPath,
-  script: string | undefined = process.argv[1]
-): string[] {
-  const viaBun = /^bun(\.exe)?$/.test(basename(execPath)) && script;
-  return [...(viaBun ? [execPath, script] : [execPath]), "maintain", "--quiet"];
-}
+export const MAINTAIN_BACKGROUND_ARGS = ["maintain", "--quiet"];
 
 async function currentProjectKey(): Promise<string | null> {
   try {
@@ -85,12 +79,7 @@ export async function maintainCommand(args: string[], steps: MaintainSteps = def
   }
 
   if (args.includes("--background")) {
-    try {
-      const child = Bun.spawn(backgroundCommand(), { stdio: ["ignore", "ignore", "ignore"], detached: true });
-      child.unref();
-    } catch {
-      // nothing to do; the next session end tries again
-    }
+    spawnDetached(MAINTAIN_BACKGROUND_ARGS);
     return;
   }
 
