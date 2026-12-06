@@ -1087,6 +1087,21 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
         }
       }
 
+      // The same manifest blind spot exists in the vector store: chunks whose
+      // file the manifest no longer lists (a reindex clears it, a rebuilt
+      // manifest never had them) outlive every sweep above and keep surfacing
+      // in search. Reconcile the table's own sources against the walk.
+      if (store.listSources) {
+        const orphanSources = (await store.listSources(projectId)).filter((s) => !currentRels.has(s));
+        if (orphanSources.length > 0) {
+          if (typeof (store as any).deleteBySources === "function") {
+            await (store as any).deleteBySources(projectId, orphanSources);
+          } else {
+            for (const source of orphanSources) await store.deleteBySource(projectId, source);
+          }
+        }
+      }
+
       // The sweep above is manifest-driven, so it can only see paths the
       // manifest knows. Rows that exist ONLY in the graph — written by an older
       // pass whose ignore rules let `node_modules/` through, then orphaned when

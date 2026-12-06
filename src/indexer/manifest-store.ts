@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { vacuumDb } from "./vacuum.js";
 import type { Manifest, ManifestEntry } from "../commands/sync.js";
 // Embed the schema as text so it survives `bun build --compile`: readFileSync
 // against import.meta.dir would hit a non-existent /$bunfs path in the shipped
@@ -112,6 +113,11 @@ export class ManifestStore {
 
   clear(): void {
     this.db.run("DELETE FROM manifest_files"); // chunks cascade
+  }
+
+  /** Return free pages to the OS; false when another connection holds the file. */
+  vacuum(): boolean {
+    return vacuumDb(this.db);
   }
 
   close(): void {

@@ -1,4 +1,7 @@
 import { runSync, resolveSyncModel, syncExitCode, syncOneRoot } from "./sync.js";
+import { join } from "node:path";
+import { GRAPH_DB_FILE } from "../constants.js";
+import { vacuumFile } from "../indexer/vacuum.js";
 import { ManifestStore } from "../indexer/manifest-store.js";
 import type { SyncProgress, SyncResult } from "./sync.js";
 import type { EmbeddingClient, VectorStore } from "../types.js";
@@ -25,22 +28,32 @@ export type ReindexResult = SyncResult;
 
 /**
  * Core reindex logic — DI-friendly.
- * Clears the manifest store so all files are treated as new,
- * then runs a full sync. This is equivalent to a "cold start" index.
+ * Drops the project's vector table and clears the manifest so all files are
+ * treated as new, then runs a full sync (which also reconciles the graph
+ * against the walk). Equivalent to a "cold start" index.
  */
 export async function runReindex(options: ReindexOptions): Promise<ReindexResult> {
   const { root, projectId, store, embeddings, onProgress } = options;
 
-  // 1. Clear the manifest store so runSync treats all files as new
+  // 1. Drop the vector table: the sync's deletion sweep is manifest-driven and
+  //    the manifest is about to be emptied, so rows of files that left scope
+  //    would otherwise survive. ensureTable in runSync recreates it with meta.
+  await store.deleteProject?.(projectId);
+
+  // 2. Clear the manifest store so runSync treats all files as new, and give
+  //    the freed pages back — a large clear leaves the file at its old size.
   const manifest = new ManifestStore(root);
   try {
     manifest.clear();
+    manifest.vacuum();
   } finally {
     manifest.close();
   }
 
-  // 2. Run a full sync — no files will be skipped (all hashes are cleared)
+  // 3. Run a full sync — no files will be skipped (all hashes are cleared)
   const result = await runSync({ root, projectId, store, embeddings, onProgress });
+
+  vacuumFile(join(root, ".project-brain", GRAPH_DB_FILE));
 
   return result;
 }

@@ -109,6 +109,11 @@ export interface VectorStore {
    * absent.
    */
   deleteProject?(project: string): Promise<boolean>;
+  /**
+   * Distinct `source` values present in the project's table. OPTIONAL: lets a
+   * full sync delete rows whose file the manifest never knew about.
+   */
+  listSources?(project: string): Promise<string[]>;
 }
 
 import type { GraphStore } from "./graph/store.js";

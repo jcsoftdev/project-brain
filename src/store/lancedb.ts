@@ -434,6 +434,13 @@ export class LanceDbStore implements VectorStore {
     if (sources.length > 0) this.modulesCache.delete(this.tableName(project));
   }
 
+  async listSources(project: string): Promise<string[]> {
+    const table = await this.getTable(project);
+    if (!table) return [];
+    const rows = await table.query().select(["source"]).toArray();
+    return [...new Set(rows.map((r) => r.source as string))];
+  }
+
   async listModules(project: string): Promise<string[]> {
     const name = this.tableName(project);
     const cached = this.modulesCache.get(name);
