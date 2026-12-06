@@ -168,7 +168,7 @@ Commands:
   init               Initialize project (detect stack, index, install hook)
   sync               Incremental sync (re-index changed files)
   conceptualize      Update conceptual module docs from the latest commit
-  reindex            Full re-index (drop + rebuild)
+  reindex            Full re-index (drops the vector table, rebuilds, vacuums manifest + graph)
   prune              Reclaim storage from projects whose roots are gone [--dry-run]
   sessions           List running Claude Code sessions (memory, idle time, children) [--json]
                        --prune [--idle <dur>]  close idle ones (default 24h); dry run unless --yes

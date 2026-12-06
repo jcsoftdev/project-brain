@@ -109,6 +109,17 @@ export interface VectorStore {
    * absent.
    */
   deleteProject?(project: string): Promise<boolean>;
+  /**
+   * Distinct `source` values of INDEXED-FILE chunks in the project's table
+   * (add_knowledge notes excluded). OPTIONAL: lets a full sync delete rows
+   * whose file the manifest never knew about.
+   */
+  listSources?(project: string): Promise<string[]>;
+  /**
+   * add_knowledge notes (vectors omitted) — what reindex must carry across a
+   * table drop. OPTIONAL, like listSources.
+   */
+  listKnowledge?(project: string): Promise<Array<Omit<Chunk, "vector">>>;
 }
 
 import type { GraphStore } from "./graph/store.js";

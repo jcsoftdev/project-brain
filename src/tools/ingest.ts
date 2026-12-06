@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Chunk, ToolDeps } from "../types.js";
 import { toolAnnotations } from "../constants.js";
 import { jsonResult, type ToolResult } from "./format.js";
+import { knowledgeId } from "../store/knowledge.js";
 import { parseScopedProjectId } from "../indexer/project-id.js";
 
 interface IngestArgs {
@@ -21,7 +22,7 @@ function contentHash(content: string): string {
 
 /** Generate deterministic chunk ID from source + content hash. */
 function generateId(source: string, hash: string): string {
-  return `${source}::${hash.slice(0, 8)}`;
+  return knowledgeId(source, hash);
 }
 
 /** Handle add_knowledge logic (exported for testing). */
