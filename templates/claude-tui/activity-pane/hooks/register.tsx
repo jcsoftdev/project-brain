@@ -20,7 +20,7 @@ import { blockedToolCall, blockedTurnStart } from './feat-blocked'
 import type { BlockedPart } from './feat-blocked'
 import { footerSavings, readSavings, rowsSavings, savingsSessionStart, savingsTurnComplete } from './feat-savings'
 import type { SavingsPart } from './feat-savings'
-import { notifyCommand, notifyTurnComplete } from './feat-notify'
+import { notifyCommand, notifyTurnComplete, notifyTurnStart } from './feat-notify'
 
 import type {
   AgentRecord,
@@ -70,7 +70,7 @@ const HISTORY_FILES = 40
 const WINDOW_SLACK_MS = 2000
 const SUMMARY_FIELDS = ['command', 'file_path', 'notebook_path', 'pattern', 'url', 'query', 'description', 'prompt', 'skill'] as const
 const ENVELOPE_FIELDS = new Set(['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta'])
-const CHANGE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit'])
+export const CHANGE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit'])
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
@@ -210,7 +210,7 @@ const refreshAccent = async ($: Api): Promise<void> => {
     $.process.run(['/usr/bin/printenv', 'HOME']).then(out => out.stdout.trim()).catch(() => ''),
   ])
   if (!home || !/^[0-9a-f-]{36}$/.test(id)) return
-  const transcript = `${home}/.claude/projects/${root.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`
+  const transcript = transcriptPathOf(home, root, id)
   const scan = accentScanned
     ? ['/usr/bin/tail', '-c', String(ACCENT_TAIL_BYTES), transcript]
     : ['/usr/bin/grep', '-a', '-o', '"agentColor":"[a-z]*"', transcript]
@@ -222,6 +222,8 @@ const refreshAccent = async ($: Api): Promise<void> => {
   const next = accentOf(found.stdout)
   if (next !== (await read($, accentColor))) await update($, accentColor, () => next)
 }
+
+export const transcriptPathOf = (home: string, root: string, id: string): string => `${home}/.claude/projects/${root.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`
 
 /** Who this session runs as: the login's email, else `API · <host>` from ANTHROPIC_BASE_URL, else nothing. */
 export const accountOf = (config: string, baseUrl: string): string => {
@@ -236,7 +238,7 @@ export const accountOf = (config: string, baseUrl: string): string => {
 /** `~/x/y` for a folder under HOME, the path otherwise. */
 export const folderOf = (root: string, home: string): string => (home !== '' && (root === home || root.startsWith(`${home}/`)) ? `~${root.slice(home.length)}` : root)
 
-const env = async ($: Api, name: string): Promise<string> =>
+export const env = async ($: Api, name: string): Promise<string> =>
   $.process.run(['/usr/bin/printenv', name]).then(out => out.stdout.trim()).catch(() => '')
 
 /** Reads the account, session id and folder once per session; the global config lives in CLAUDE_CONFIG_DIR, else in HOME. */
@@ -245,6 +247,11 @@ const refreshIdentity = async ($: Api): Promise<void> => {
   const configPath = configDir !== '' ? `${configDir}/.claude.json` : `${home}/.claude.json`
   const config = home === '' && configDir === '' ? '' : await $.fs.read(configPath).catch(() => '')
   await update($, identity, () => ({ account: accountOf(config, baseUrl), sessionId, folder: folderOf(root, home) }))
+}
+
+export const readTurnWork = async ($: Api): Promise<{ entries: ToolEntry[]; commits: CommitRecord[] }> => {
+  const [list, known] = await Promise.all([read($, entries), read($, commits)])
+  return { entries: list, commits: known }
 }
 
 const sessionStart = atom({ plugin: 'project-brain-activity', key: 'sessionStart' } as const, 0, { shape: 'session-start-1' })
@@ -381,7 +388,7 @@ export const fit = (value: string, width: number): string => {
   return value.length <= room ? value : `${value.slice(0, Math.max(0, room - 1))}…`
 }
 
-const baseName = (path: string): string => path.split('/').pop() ?? path
+export const baseName = (path: string): string => path.split('/').pop() ?? path
 
 const stem = (path: string): string => baseName(path).replace(/\.[^.]+$/, '')
 
@@ -2510,7 +2517,7 @@ export const register: Register = on => {
   })
   on('turn.start', async ($, e, next) => {
     const once = onceNext(next as never)
-    return blockedTurnStart($, e, ((e1: typeof e) => mainTurnStart($, e1, once as never).catch(() => once(e1))) as never)
+    return blockedTurnStart($, e, ((e1: typeof e) => notifyTurnStart($, e1, ((e2: typeof e) => mainTurnStart($, e2, once as never).catch(() => once(e2))) as never)) as never)
   })
   on('turn.complete', async ($, e, next) => {
     const once = onceNext(next as never)
