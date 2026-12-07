@@ -42,6 +42,9 @@ const SUBJECT_MAX = 50
 const SHOWN_IN_BURST = 3
 const REQUESTS_KEPT = 20
 const RUN_TIMEOUT_MS = 3000
+const TITLE_SCAN_TIMEOUT_MS = 30_000
+const TITLE_TAIL_BYTES = 262_144
+const REDACT_WINDOW = 1000
 
 const notifyOn = atom({ plugin: 'project-brain-activity', key: 'notify' } as const, true, { shape: 'notify-1' })
 
@@ -50,6 +53,9 @@ let queue: NotifyQueue = { pending: [], seen: [] }
 let flushTimer: { cancel: () => void } | undefined
 let osKind: 'darwin' | 'linux' | 'other' | undefined
 let requests: { turnId: string; what: string }[] = []
+let whereCache: Where | undefined
+let whereLoading: Promise<Where> | undefined
+let titleScanned = false
 
 // ---------------------------------------------------------------- queue
 
@@ -98,19 +104,27 @@ const SECRET_SHAPES: readonly RegExp[] = [
   /\bxox[abpor]-[A-Za-z0-9-]{10,}/g,
   /\bAIza[0-9A-Za-z_-]{35}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
+  /\bnpm_[A-Za-z0-9]{36}\b/g,
+  /\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
 ]
 const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
+const AUTHORIZATION = /\b(Authorization:\s*[A-Za-z]+\s+)[^\s'"]+/gi
 const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s@]+@/gi
-const SECRET_ASSIGNMENT = /\b((?:password|passwd|pwd|secret|token|api[_-]?key)[\w.-]{0,40}["']?\s{0,8}[:=]\s{0,8}["']?)[^\s"',;]{4,}/gi
+const SECRET_WORD = String.raw`(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)`
+const SECRET_FLAG = new RegExp(String.raw`(--?[\w-]*${SECRET_WORD}[\w-]*(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s"']+)`, 'gi')
+const SECRET_ASSIGNMENT = new RegExp(String.raw`([\w.-]*${SECRET_WORD}[\w.-]{0,40}["']?\s{0,8}[:=]\s{0,8})(?:"[^"]*"|'[^']*'|[^\s"',;]{4,})`, 'gi')
 
 export const redact = (line: string): string =>
   SECRET_SHAPES.reduce((text, shape) => text.replace(shape, MASK), line)
     .replace(BEARER, `$1${MASK}`)
+    .replace(AUTHORIZATION, `$1${MASK}`)
+    .replace(SECRET_FLAG, `$1${MASK}`)
     .replace(URL_CREDENTIALS, `$1${MASK}@`)
     .replace(SECRET_ASSIGNMENT, `$1${MASK}`)
 
 const safeLine = (raw: string, max: number): string | undefined => {
-  const line = redact(oneLine(raw))
+  const line = redact(oneLine(raw).slice(0, REDACT_WINDOW))
   return line === '' ? undefined : fit(line, max)
 }
 
@@ -216,7 +230,7 @@ export const osNotifyArgv = (kind: 'darwin' | 'linux' | 'other', notice: Notice)
     const subtitle = notice.subtitle === undefined ? '' : ` subtitle "${appleScriptText(notice.subtitle)}"`
     return ['/usr/bin/osascript', '-e', `display notification "${body}" with title "${appleScriptText(notice.title)}"${subtitle}`]
   }
-  if (kind === 'linux') return ['notify-send', '--app-name=Claude', oneLine(notice.title), [notice.subtitle, ...notice.body].filter((line): line is string => line !== undefined).map(oneLine).join('\n')]
+  if (kind === 'linux') return ['notify-send', '--app-name=Claude', '--', oneLine(notice.title), [notice.subtitle, ...notice.body].filter((line): line is string => line !== undefined).map(oneLine).join('\n')]
   return undefined
 }
 
@@ -234,25 +248,55 @@ export const parseNotifyArgs = (args: string): 'on' | 'off' | 'test' | 'status' 
 
 const quietRun = ($: Api, argv: string[]) => $.process.run(argv, { timeoutMs: RUN_TIMEOUT_MS }).catch(() => undefined)
 
-export async function whereOf($: Api): Promise<Where> {
+const GREP_ANSWERED = new Set([0, 1])
+
+const readTitles = async ($: Api, transcript: string): Promise<string> => {
+  const scan = titleScanned
+    ? ['/usr/bin/tail', '-c', String(TITLE_TAIL_BYTES), transcript]
+    : ['/usr/bin/grep', '-a', '-o', '-E', TITLE_GREP, transcript]
+  const found = await $.process.run(scan, { timeoutMs: TITLE_SCAN_TIMEOUT_MS }).catch(() => undefined)
+  if (found?.exitCode !== undefined && found.exitCode !== null && GREP_ANSWERED.has(found.exitCode)) titleScanned = true
+  return found?.stdout ?? ''
+}
+
+const loadWhere = async ($: Api): Promise<Where> => {
   const [root, repo, id, home] = await Promise.all([$.session.root(), $.session.repo().catch(() => null), $.session.id(), env($, 'HOME')])
   const [git, titles] = await Promise.all([
     quietRun($, ['git', '-C', root, 'rev-parse', '--show-toplevel', '--abbrev-ref', 'HEAD']),
-    home === '' ? undefined : quietRun($, ['/usr/bin/grep', '-a', '-o', '-E', TITLE_GREP, transcriptPathOf(home, root, id)]),
+    home === '' ? '' : readTitles($, transcriptPathOf(home, root, id)),
   ])
   const [top, branch] = git?.exitCode === 0 ? git.stdout.trim().split('\n') : []
-  const session = sessionTitleOf(titles?.stdout ?? '')
-  return { project: projectLabel({ root, repoRoot: repo?.root, top, branch }), ...(session === undefined ? {} : { session }) }
+  const session = sessionTitleOf(titles) ?? whereCache?.session
+  whereCache = { project: projectLabel({ root, repoRoot: repo?.root, top, branch }), ...(session === undefined ? {} : { session }) }
+  return whereCache
 }
 
-const safeItem = ({ what, ...item }: NotifyItem): NotifyItem => {
+export function whereOf($: Api): Promise<Where> {
+  whereLoading ??= loadWhere($).finally(() => {
+    whereLoading = undefined
+  })
+  return whereLoading
+}
+
+const currentWhere = async ($: Api): Promise<Where | undefined> => whereCache ?? (await whereOf($).catch(() => undefined))
+
+const safeItem = ({ what, project, session, ...item }: NotifyItem): NotifyItem => {
   const shown = what === undefined ? undefined : safeLine(what, WHAT_MAX)
-  return { ...item, text: safeLine(item.text, LINE_MAX) ?? '', ...(shown === undefined ? {} : { what: shown }) }
+  const place = project === undefined ? undefined : safeLine(project, SESSION_MAX * 2)
+  const named = session === undefined ? undefined : safeLine(session, SESSION_MAX)
+  return {
+    ...item,
+    text: safeLine(item.text, LINE_MAX) ?? '',
+    ...(shown === undefined ? {} : { what: shown }),
+    ...(place === undefined ? {} : { project: place }),
+    ...(named === undefined ? {} : { session: named }),
+  }
 }
 
 /** Queues one finished thing; the first of a burst starts the 5 s window that coalesces the rest. */
 export async function notify($: Api, item: NotifyItem): Promise<void> {
-  const where = item.project === undefined ? await whereOf($).catch(() => undefined) : undefined
+  if (!(await read($, notifyOn))) return
+  const where = item.project === undefined ? await currentWhere($) : undefined
   const added = enqueue(queue, safeItem({ ...where, ...item }))
   queue = added.queue
   if (!added.isFirst) return
@@ -316,14 +360,16 @@ const takeRequest = (turnId: string): string | undefined => {
 export async function notifyTurnStart($: Api, e: Parameters<Hook<'turn.start'>>[1], next: Parameters<Hook<'turn.start'>>[2]): Promise<Awaited<ReturnType<Hook<'turn.start'>>>> {
   const what = e.agentId === undefined ? requestOf(e.text) : undefined
   if (what !== undefined) requests = [...requests.filter(one => one.turnId !== e.turnId), { turnId: e.turnId, what }].slice(-REQUESTS_KEPT)
+  if (e.agentId === undefined) void whereOf($).catch(() => undefined)
   return next(e)
 }
 
 export async function notifyTurnComplete($: Api, e: Parameters<Hook<'turn.complete'>>[1], next: Parameters<Hook<'turn.complete'>>[2]): Promise<Awaited<ReturnType<Hook<'turn.complete'>>>> {
+  const endedAt = await $.clock.now()
   const done = await next(e)
   const what = takeRequest(e.turnId)
   if (!isLongMainTurn(e)) return done
-  const since = (await $.clock.now()) - e.durationMs
+  const since = endedAt - e.durationMs
   const work = await readTurnWork($).catch(() => ({ entries: [], commits: [] }))
   const line = turnLine(e, turnResult(work, since))
   if (line !== undefined) await notify($, { key: `turn:${e.turnId}`, text: line, ...(what === undefined ? {} : { what }) }).catch(() => undefined)

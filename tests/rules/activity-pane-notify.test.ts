@@ -66,6 +66,11 @@ describe("redact", () => {
     ["bearer header", "curl -H 'Authorization: Bearer abc.def.ghi123'", "curl -H 'Authorization: Bearer •••'"],
     ["URL credentials", "clona https://user:hunter22@github.com/x/y", "clona https://•••@github.com/x/y"],
     ["password assignment", "pon password=hunter22 y token: 9f8e7d6c", "pon password=••• y token: •••"],
+    ["env-style names", "DATABASE_PASSWORD=hunter22 AWS_SECRET_ACCESS_KEY=abcd/efgh OPENAI_API_KEY=xyz12345", "DATABASE_PASSWORD=••• AWS_SECRET_ACCESS_KEY=••• OPENAI_API_KEY=•••"],
+    ["quoted value with spaces", 'password="a b c" listo', "password=••• listo"],
+    ["flag followed by its value", "psql --password hunter22 -h db", "psql --password ••• -h db"],
+    ["basic authorization", "curl -H 'Authorization: Basic dXNlcjpwYXNz'", "curl -H 'Authorization: Basic •••'"],
+    ["GitLab, npm and Stripe tokens", "glpat-abcdefghijklmnopqrstu npm_abcdefghijklmnopqrstuvwxyz0123456789 sk_live_abcdefghijklmnop", "••• ••• •••"],
     ["plain text stays", "arregla la barra lateral", "arregla la barra lateral"],
   ];
   for (const [name, input, expected] of cases) it(name, () => expect(notify.redact(input)).toBe(expected));
@@ -201,7 +206,7 @@ describe("channels", () => {
   });
 
   it("notify-send keeps the title and puts the rest on separate lines", () => {
-    expect(notify.osNotifyArgv("linux", notice)).toEqual(["notify-send", "--app-name=Claude", 'repo "x"', "Arreglar \\ algo\n✓ Terminó · 6m 34s\ny 1 más"]);
+    expect(notify.osNotifyArgv("linux", notice)).toEqual(["notify-send", "--app-name=Claude", "--", 'repo "x"', "Arreglar \\ algo\n✓ Terminó · 6m 34s\ny 1 más"]);
   });
 
   it("the engine's channel gets one line", () => {
