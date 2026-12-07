@@ -201,10 +201,11 @@ export const predictedModel = (e: SpawnFacts, definition: Definition, subagentDe
 export const taggedDescription = (description: string, model: string | undefined): string =>
   model === undefined || TAGGED.test(description.trim()) ? description : `${modelAlias(model)}: ${description}`
 
-const printenv = ($: Api, name: string): Promise<string> =>
-  $.process.run(['/usr/bin/printenv', name]).then(out => out.stdout.trim()).catch(() => '')
+function printenv($: Api, name: string): Promise<string> {
+  return $.process.run(['/usr/bin/printenv', name]).then(out => out.stdout.trim()).catch(() => '')
+}
 
-const readDefinition = async ($: Api, type: string): Promise<Definition> => {
+async function readDefinition($: Api, type: string): Promise<Definition> {
   if (type.includes(':') || type.includes('/')) return { found: false }
   const [cwd, home, configDir] = await Promise.all([$.session.cwd().catch(() => ''), printenv($, 'HOME'), printenv($, 'CLAUDE_CONFIG_DIR')])
   const userDir = configDir !== '' ? configDir : home === '' ? '' : `${home}/.claude`
