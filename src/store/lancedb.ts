@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { open, unlink } from "node:fs/promises";
+import { restoreNativeLibraryEnv } from "./lancedb-native.js";
 import * as lancedb from "@lancedb/lancedb";
 import { Index, rerankers } from "@lancedb/lancedb";
 import type { IvfPqOptions } from "@lancedb/lancedb";
@@ -12,6 +13,8 @@ import { buildSourcePredicates } from "./batch-delete.js";
 import type { TableMeta } from "./meta.js";
 import { sanitizeProject } from "./table-name.js";
 import type { Chunk, SearchResult, VectorStore, SymbolKind } from "../types.js";
+
+restoreNativeLibraryEnv();
 
 const SYMBOL_KINDS = new Set<SymbolKind>([
   "function", "method", "class", "interface", "type",

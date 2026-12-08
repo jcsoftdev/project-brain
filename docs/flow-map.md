@@ -234,6 +234,7 @@ Every outbound call project-brain makes. Ollama traffic stays on `127.0.0.1` and
 | `embed-turns/` | One ticket per batch waiting for its turn | Yes; a waiter writes its ticket back on its next poll |
 | `embed-runs/` | One record per live indexing run (`sync`, `init`, `reindex`, a watcher or `sync_project` sync), which `conceptualize` on Ollama yields to | Yes; a live run writes its record back within 5 minutes |
 | `embed.lock`, `embed-pending/` | Left by versions that ran one embedding run at a time; nothing reads them | Yes |
+| `native/` | The compiled binary's LanceDB addon (~220 MB per release), loaded from here so macOS validates its signature once instead of on every start, and a `.verified` record of the file that last loaded. An addon that changed since then is written again before it loads | Yes; the next start writes it again. Another release's addon is removed after a day in which no start used it |
 | `claude-plugins/` | The local marketplace with the mods and `previous-tui.json` | No; untick the units instead |
 | `architecture.json` | Global arch-guard config | Yes; never re-seeded |
 | `commit-check.json` | Commit check mode | Yes; back to warn |
