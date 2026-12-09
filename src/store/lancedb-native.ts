@@ -55,13 +55,20 @@ function isVerified(target: string, record: string): boolean {
   }
 }
 
-function recordVerified(target: string, record: string, now: number): void {
+function attempt(action: () => void): boolean {
   try {
+    action();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function recordVerified(target: string, record: string, now: number): void {
+  attempt(() => {
     writeFileSync(record, fingerprint(target));
     markUsed(record, now);
-  } catch {
-    // unrecorded: the next start writes the addon again
-  }
+  });
 }
 
 function writeAddon(addon: EmbeddedAddon, target: string, dir: string): boolean {
@@ -78,11 +85,7 @@ function writeAddon(addon: EmbeddedAddon, target: string, dir: string): boolean 
 }
 
 function markUsed(path: string, now: number): void {
-  try {
-    utimesSync(path, now / 1000, now / 1000);
-  } catch {
-    // a read-only cache still serves this start
-  }
+  attempt(() => utimesSync(path, now / 1000, now / 1000));
 }
 
 function pruneStaleAddons(dir: string, keep: string, now: number): void {
@@ -97,21 +100,14 @@ function pruneStaleAddons(dir: string, keep: string, now: number): void {
 
 function lastUsed(path: string): number {
   for (const candidate of [verifiedRecord(path), path]) {
-    try {
-      return statSync(candidate).mtimeMs;
-    } catch {
-      // no record yet: fall back to the addon itself
-    }
+    const stat = statSync(candidate, { throwIfNoEntry: false });
+    if (stat) return stat.mtimeMs;
   }
   return Number.POSITIVE_INFINITY;
 }
 
 function removeQuietly(path: string): void {
-  try {
-    rmSync(path, { force: true });
-  } catch {
-    // held open (Windows): a later start retries
-  }
+  attempt(() => rmSync(path, { force: true }));
 }
 
 function safeReaddir(dir: string): string[] {
