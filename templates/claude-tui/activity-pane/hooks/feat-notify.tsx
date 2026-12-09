@@ -246,11 +246,13 @@ export const parseNotifyArgs = (args: string): 'on' | 'off' | 'test' | 'status' 
 
 // ---------------------------------------------------------------- engine
 
-const quietRun = ($: Api, argv: string[]) => $.process.run(argv, { timeoutMs: RUN_TIMEOUT_MS }).catch(() => undefined)
+function quietRun($: Api, argv: string[]) {
+  return $.process.run(argv, { timeoutMs: RUN_TIMEOUT_MS }).catch(() => undefined)
+}
 
 const GREP_ANSWERED = new Set([0, 1])
 
-const readTitles = async ($: Api, transcript: string): Promise<string> => {
+async function readTitles($: Api, transcript: string): Promise<string> {
   const scan = titleScanned
     ? ['/usr/bin/tail', '-c', String(TITLE_TAIL_BYTES), transcript]
     : ['/usr/bin/grep', '-a', '-o', '-E', TITLE_GREP, transcript]
@@ -259,7 +261,7 @@ const readTitles = async ($: Api, transcript: string): Promise<string> => {
   return found?.stdout ?? ''
 }
 
-const loadWhere = async ($: Api): Promise<Where> => {
+async function loadWhere($: Api): Promise<Where> {
   const [root, repo, id, home] = await Promise.all([$.session.root(), $.session.repo().catch(() => null), $.session.id(), env($, 'HOME')])
   const [git, titles] = await Promise.all([
     quietRun($, ['git', '-C', root, 'rev-parse', '--show-toplevel', '--abbrev-ref', 'HEAD']),
@@ -278,7 +280,9 @@ export function whereOf($: Api): Promise<Where> {
   return whereLoading
 }
 
-const currentWhere = async ($: Api): Promise<Where | undefined> => whereCache ?? (await whereOf($).catch(() => undefined))
+async function currentWhere($: Api): Promise<Where | undefined> {
+  return whereCache ?? (await whereOf($).catch(() => undefined))
+}
 
 const safeItem = ({ what, project, session, ...item }: NotifyItem): NotifyItem => {
   const shown = what === undefined ? undefined : safeLine(what, WHAT_MAX)
