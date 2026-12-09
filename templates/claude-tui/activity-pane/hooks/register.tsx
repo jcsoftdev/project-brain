@@ -238,8 +238,9 @@ export const accountOf = (config: string, baseUrl: string): string => {
 /** `~/x/y` for a folder under HOME, the path otherwise. */
 export const folderOf = (root: string, home: string): string => (home !== '' && (root === home || root.startsWith(`${home}/`)) ? `~${root.slice(home.length)}` : root)
 
-export const env = async ($: Api, name: string): Promise<string> =>
-  $.process.run(['/usr/bin/printenv', name]).then(out => out.stdout.trim()).catch(() => '')
+export async function env($: Api, name: string): Promise<string> {
+  return $.process.run(['/usr/bin/printenv', name]).then(out => out.stdout.trim()).catch(() => '')
+}
 
 /** Reads the account, session id and folder once per session; the global config lives in CLAUDE_CONFIG_DIR, else in HOME. */
 const refreshIdentity = async ($: Api): Promise<void> => {
@@ -249,7 +250,7 @@ const refreshIdentity = async ($: Api): Promise<void> => {
   await update($, identity, () => ({ account: accountOf(config, baseUrl), sessionId, folder: folderOf(root, home) }))
 }
 
-export const readTurnWork = async ($: Api): Promise<{ entries: ToolEntry[]; commits: CommitRecord[] }> => {
+export async function readTurnWork($: Api): Promise<{ entries: ToolEntry[]; commits: CommitRecord[] }> {
   const [list, known] = await Promise.all([read($, entries), read($, commits)])
   return { entries: list, commits: known }
 }
