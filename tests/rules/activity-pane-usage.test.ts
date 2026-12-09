@@ -171,5 +171,21 @@ describe("activity pane usage label", () => {
     expect(closed.some(row => row.key === "running-a1-usage")).toBe(false);
     const opened = running.rowsRunning(part, { width: 80, accent: "purple", isOpen: () => true });
     expect(opened.find(row => row.key === "running-a1-usage")?.cells[0]?.spans[0]?.text).toContain("└ salida 10k · caché escrita 100k");
+    expect(opened.some(row => row.key === "running-section-gone")).toBe(false);
+  });
+
+  it("adds what the agents no longer listed spent, leaving the session's own loop out", () => {
+    const now = 1_000_000;
+    const part = {
+      now,
+      tasks: [{ id: "a1", kind: "agent", label: "one", status: "running", startedAt: now - 5_000 }],
+      usage: { a1: spent(1.5), old1: spent(40), old2: spent(110.25), main: spent(12) },
+    };
+    const rows = running.rowsRunning(part, { width: 80, accent: "purple", isOpen: () => true });
+    expect(rows[0]?.cells[0]?.spans[0]?.text).toContain("En curso · 1 · ~$1.50");
+    expect(rows.find(row => row.key === "running-section-gone")?.cells[0]?.spans[0]?.text).toContain("Agentes que ya terminaron · 2 · ~$150.25");
+    const idle = running.rowsRunning({ now, tasks: [], usage: { old1: spent(40) } }, { width: 80, accent: "purple", isOpen: () => true });
+    expect(idle.map(row => row.key)).toEqual(["running-section", "running-section-gone"]);
+    expect(running.rowsRunning({ now, tasks: [], usage: { main: spent(3) } }, { width: 80, accent: "purple", isOpen: () => true })).toEqual([]);
   });
 });

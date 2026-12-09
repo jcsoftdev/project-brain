@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Api, Row, Span, Tone } from './register'
-import { ICONS, clean, estimatedUsd, fit, shortName, span, summedUsd, usageBreakdown, usageRight } from './register'
+import { ICONS, MAIN, clean, estimatedUsd, fit, shortName, span, summedUsd, usageBreakdown, usageRight } from './register'
 import type { AgentUsage } from '../types'
 import { notify } from './feat-notify'
 
@@ -279,9 +279,17 @@ const visible = (part: RunningPart): RunningTask[] => {
   return [...shown.filter(isRunning), ...shown.filter(task => !isRunning(task)).reverse()].slice(0, KEEP)
 }
 
+export const agentsNoLongerListed = (part: RunningPart, shown: RunningTask[]): { count: number; usd: number } | null => {
+  const listed = new Set(shown.map(task => task.id))
+  const gone = Object.entries(part.usage ?? {}).filter(([id]) => id !== MAIN && !listed.has(id)).map(([, usage]) => usage)
+  const usd = summedUsd(gone)
+  return usd === null ? null : { count: gone.length, usd }
+}
+
 export const rowsRunning = (part: RunningPart, ctx: { width: number; accent: string; isOpen: (key: string, byDefault: boolean) => boolean }): Row[] => {
   const shown = visible(part)
-  if (shown.length === 0) return []
+  const gone = agentsNoLongerListed(part, shown)
+  if (shown.length === 0 && gone === null) return []
   const width = Math.max(10, ctx.width)
   const live = shown.filter(isRunning).length
   const open = ctx.isOpen(SECTION_KEY, true)
@@ -292,6 +300,7 @@ export const rowsRunning = (part: RunningPart, ctx: { width: number; accent: str
     cells: [{ spans: [span(fit(title, width), { bold: true, color: live > 0 ? ctx.accent : undefined })], action: { kind: 'toggle', key: SECTION_KEY }, label: 'En curso', key: `btn-${SECTION_KEY}` }],
   }]
   if (!open) return rows
+  if (gone !== null) rows.push({ key: `${SECTION_KEY}-gone`, cells: [{ spans: [span(fit(`  ${ICONS.agent} Agentes que ya terminaron · ${gone.count} · ${estimatedUsd(gone.usd)}`, width), { dim: true })] }] })
   const usageOf = (task: RunningTask, base: string): string => (task.kind === 'agent' ? usageRight(part.usage?.[task.id], base, width) : '')
   const withUsage = (spent: string, right: Span[]): Span[] => (spent === '' ? right : [span(spent, { dim: true }), ...right])
   const usageKey = (task: RunningTask): string => `running-${task.id}-usage`
