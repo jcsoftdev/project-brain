@@ -179,6 +179,29 @@ export interface CommitInvocation {
   dirs: string[];
   /** `-a` / `--all`: the commit takes tracked working-tree changes too, so the staged diff alone undercounts it. */
   all: boolean;
+  pathspec: boolean;
+}
+
+const COMMIT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "-m", "-F", "-C", "-c", "-t", "--message", "--file", "--author", "--date", "--template",
+  "--reuse-message", "--reedit-message", "--fixup", "--squash", "--cleanup", "--trailer", "--pathspec-from-file",
+]);
+
+const SHORT_VALUE_FLAG = /^-[A-Za-z]*[mFCct]$/;
+
+const REDIRECT = /^\d*(?:>>?|<)/;
+
+const takesValue = (word: string): boolean =>
+  COMMIT_VALUE_FLAGS.has(word) || SHORT_VALUE_FLAG.test(word) || /^\d*(?:>>?|<)$/.test(word);
+
+function hasPathspec(flags: string[]): boolean {
+  for (let i = 0; i < flags.length; i++) {
+    const word = flags[i]!;
+    if (word === "--") return i + 1 < flags.length;
+    if (takesValue(word)) i++;
+    else if (!word.startsWith("-") && !REDIRECT.test(word)) return true;
+  }
+  return false;
 }
 
 /**
@@ -210,7 +233,7 @@ export function parseGitCommit(command: string): CommitInvocation | null {
 
     const flags = words.slice(i + 1);
     const all = flags.some((w) => w === "--all" || (/^-[A-Za-z]+$/.test(w) && w.includes("a")));
-    return { dirs: [...cds, ...dirs], all };
+    return { dirs: [...cds, ...dirs], all, pathspec: hasPathspec(flags) };
   }
   return null;
 }
@@ -490,7 +513,7 @@ export function parseMode(raw: string | null): CommitCheckMode {
   }
 }
 
-async function runGit(cwd: string, args: string[]): Promise<string | null> {
+export async function runGit(cwd: string, args: string[]): Promise<string | null> {
   try {
     const proc = Bun.spawn(["git", "-C", cwd, ...args], {
       stdout: "pipe",

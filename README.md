@@ -599,6 +599,24 @@ project-brain setup --with=hooks:style-guard    # already on in a plain `setup`
 
 **Opt out.** Deselect `hooks:style-guard` in `setup`.
 
+#### Mandatory skills gate
+
+The coding rules guard hands an agent the rules; this gate makes the agent load them. A `PreToolUse` hook denies a call until the agent that makes it, the session or a sub-agent, has called the `Skill` tool for the skill the call needs. The deny reason names the skill, so the agent loads it and sends the same call again.
+
+| Call | Skill it needs |
+|---|---|
+| `Edit`, `Write` or `MultiEdit` on a code file | `brain-style` |
+| `git commit` over 400 changed lines (staged, or the working tree with `-a`; a commit of named paths is not counted) | `work-unit-commits` |
+| `Agent` or `Task` that delegates a review (a description that starts with `review` or `refute` after the model prefix, or a `review-*` agent) | `gentle-ai-review` or `code-review` |
+
+A skill counts as installed when `~/.claude/skills/<skill>/SKILL.md` exists; a call whose skills are all missing passes. A sub-agent is gated only when it is known to have the `Skill` tool: the built-in `general-purpose` agent, or an agent whose definition in `.claude/agents/` or `~/.claude/agents/` allows it. Plugin agents, agents with a `tools:` list that leaves out `Skill`, and agents whose definition cannot be found are never stopped, because they could not load the skill. Loads are kept per session and agent under `~/.project-brain/skill-gate/`. The gate is local, selected by default, and fails open on anything it cannot read.
+
+```bash
+project-brain setup --with=hooks:skill-gate    # already on in a plain `setup`
+```
+
+**Opt out.** Deselect `hooks:skill-gate` in `setup`.
+
 #### Architecture guard
 
 A `PreToolUse` hook on `Edit`, `Write` and `MultiEdit` that checks an edit against your architecture boundaries. It is selected by default in `setup` because it is local and warn-only out of the box: the setup unit installs the hook and seeds a **global default** at `~/.project-brain/architecture.json` (hexagonal/clean preset, `"mode": "warn"`), so every project is covered with no per-project step.

@@ -95,7 +95,13 @@ describe("parseGitCommit", () => {
   });
 
   it("collects -C directories and recognises -a / --all", () => {
-    expect(parseGitCommit("git -C a -C b commit -m x")).toEqual({ dirs: ["a", "b"], all: false });
+    expect(parseGitCommit("git -C a -C b commit -m x")).toEqual({ dirs: ["a", "b"], all: false, pathspec: false });
+    expect(parseGitCommit("git commit -m x src/a.ts")?.pathspec).toBe(true);
+    expect(parseGitCommit("git commit -m x -- src/a.ts")?.pathspec).toBe(true);
+    expect(parseGitCommit("git commit -am x")?.pathspec).toBe(false);
+    expect(parseGitCommit("git commit -m x 2>&1")?.pathspec).toBe(false);
+    expect(parseGitCommit("git commit -m x > /dev/null")?.pathspec).toBe(false);
+    expect(parseGitCommit("git commit --author 'A <a@b>' -F msg.txt")?.pathspec).toBe(false);
     expect(parseGitCommit("git commit -am 'x'")?.all).toBe(true);
     expect(parseGitCommit("git commit --all -m x")?.all).toBe(true);
     expect(parseGitCommit("git commit --allow-empty -m x")?.all).toBe(false);

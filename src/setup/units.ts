@@ -751,6 +751,21 @@ export function guidanceUnits(): SetupUnit[] {
     }),
 
     hookUnit({
+      id: "hooks:skill-gate",
+      label: "Mandatory skills gate",
+      description:
+        "denies a tool call until the agent that makes it has loaded the skill it needs: brain-style before editing a code file, " +
+        "work-unit-commits before a commit over 400 changed lines, gentle-ai-review or code-review before delegating a review; " +
+        "only for skills that are installed (Claude Code only); local, nothing leaves the machine",
+      probe: "project-brain skill-gate",
+      strictOf: () => false,
+      load: async () => {
+        const m = await import("../hooks/claude-settings.js");
+        return { upsert: m.upsertSkillGateHooks, remove: m.removeSkillGateHooks };
+      },
+    }),
+
+    hookUnit({
       id: "hooks:browser-route",
       label: "Browser route notice",
       description:

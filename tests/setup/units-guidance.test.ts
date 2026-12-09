@@ -131,6 +131,7 @@ describe("guidance units", () => {
       "hooks:report-contract",
       "hooks:routing",
       "hooks:session-title",
+      "hooks:skill-gate",
       "hooks:style-guard",
       "hooks:suggest",
       "hooks:worktree",

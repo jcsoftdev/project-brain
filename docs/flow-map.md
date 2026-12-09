@@ -39,7 +39,7 @@ flowchart TD
 
   subgraph TOOLS["While the model works"]
     T1["MCP server: project-brain serve<br/>search_context · find_symbol · impact · ..."]
-    T2["PreToolUse guards<br/>style-guard · arch-guard · commit-check · browser-route"]
+    T2["PreToolUse guards<br/>style-guard · skill-gate · arch-guard · commit-check · browser-route"]
     T3["Agent tool (delegation)"]
     T4["skill-listing agent.spawn<br/>suggest --agent --stdin<br/>picked skills prepended to the subagent prompt"]
   end
@@ -137,6 +137,7 @@ All four are written to `~/.project-brain/claude-plugins/` and registered in `~/
 | Subagent skill picks | On every Agent spawn, `suggest --agent --stdin` picks skills for the task and prepends them to the subagent prompt; that subagent then gets a listing without the other skills | skill-listing mod (`agent.spawn`) | `tui:skill-listing` | Untick; `BRAIN_SKILL_PICKER=0` | off |
 | Strict routing guard | Blocks a spawn that names no model | `project-brain routing-guard` PreToolUse hook | `hooks:routing` with `--routing-hook-strict` | Run setup without the flag | off |
 | Coding rules guard | First code edit by any agent (session or subagent) injects the `brain-style` skill | `project-brain style-guard` PreToolUse hook | `hooks:style-guard` | Untick | on |
+| Mandatory skills gate | Denies a code edit, a commit over 400 lines or a review delegation until that agent loads `brain-style`, `work-unit-commits` or a review skill | `project-brain skill-gate` PreToolUse hook | `hooks:skill-gate` | Untick | on |
 | Subagent report contract | Asks every delegation for a verdict-first report: Verdict (PASS, BLOCKERS, PARTIAL, DONE), Changes, Tests (counts), Risks, Needs a decision; about 400 words, full detail in a file whose path goes in the report. The text is in the `brain-model-routing` skill (routing content version 6) and the SessionStart reminder. The opt-in hook appends it to each `Task` or `Agent` prompt through `updatedInput`, unless the prompt already carries it or sets its own output format | `src/rules/report-contract.ts`; `project-brain report-contract` PreToolUse hook (matcher `Task\|Agent`, `src/hooks/report-contract.ts`) in `~/.claude/settings.json` | `hooks:report-contract` (hook); the skill and reminder text ride `guidance:model-routing` and `hooks:routing` | Untick `hooks:report-contract` | hook off; skill and reminder on |
 
 ### Edit and commit guards
@@ -242,7 +243,7 @@ Every outbound call project-brain makes. Ollama traffic stays on `127.0.0.1` and
 | `compaction.json` | What `config:auto-compact` replaced | No while the unit is on |
 | `mcp-prune.json`, `mcp-prune/` | What MCP prune disabled, and `~/.claude.json` backups | No; `--revert` needs them |
 | `sessions/`, `swaps/` | Per-session version records for live updates | Yes |
-| `task-switch/`, `style-guard/`, `browser-route/` | Per-session once-only markers | Yes |
+| `task-switch/`, `style-guard/`, `browser-route/`, `skill-gate/` | Per-session once-only markers | Yes |
 | `update-check.json` | Cached latest version | Yes |
 | `chrome-shared-server.json`, `chrome-devtools-shared.log`, `chrome-profile/`, `browser-pages.json`, `record-config.json` | Shared browser and brain-record state | Only with those units off |
 

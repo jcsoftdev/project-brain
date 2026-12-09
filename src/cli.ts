@@ -456,6 +456,11 @@ switch (command) {
     await execute();
     break;
   }
+  case "skill-gate": {
+    const { execute } = await import("./hooks/skill-gate.js");
+    await execute();
+    break;
+  }
   case "browser": {
     const { execute } = await import("./commands/browser.js");
     await execute(args);

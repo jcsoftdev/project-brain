@@ -538,6 +538,31 @@ export function removeStyleGuardHooks(existing: object | null): object {
   return withHooks(existing, (hooks) => dropGroups(hooks, "PreToolUse", [STYLE_GUARD_COMMAND]));
 }
 
+const SKILL_GATE_COMMAND = "project-brain skill-gate";
+
+const skillGateHook = (extra: object = {}) => ({
+  type: "command",
+  command: SKILL_GATE_COMMAND,
+  timeout: 5,
+  ...extra,
+});
+
+export function upsertSkillGateHooks(existing: object | null): object {
+  return withHooks(existing, (hooks) => {
+    dropGroups(hooks, "PreToolUse", [SKILL_GATE_COMMAND]);
+    const current = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : [];
+    hooks.PreToolUse = [
+      ...current,
+      { matcher: `Skill|${EDIT_TOOL_MATCHER}|${SPAWN_TOOL_MATCHER}`, hooks: [skillGateHook()] },
+      { matcher: "Bash", hooks: [skillGateHook({ if: "Bash(git *)" })] },
+    ];
+  });
+}
+
+export function removeSkillGateHooks(existing: object | null): object {
+  return withHooks(existing, (hooks) => dropGroups(hooks, "PreToolUse", [SKILL_GATE_COMMAND]));
+}
+
 const BROWSER_ROUTE_COMMAND = "project-brain browser-route";
 
 /** Every tool of the chrome-devtools MCP server, and nothing else. */
