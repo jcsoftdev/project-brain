@@ -31,12 +31,14 @@ For each priority task, show the current journey and the proposed one as step li
 
 For each screen that changes, specify:
 
-- **First read**: what the user must recognize first, and the order of the content.
+- **First read**: what the user must recognize first, and the order of the content, as attention levels L1, L2, L3.
+- **Space budget**: the region table from `distribution.md`, now and proposed, at 375, 768 and 1440.
 - **Primary action**: which one, where it sits, and its exact label.
 - **Grouping**: what to group, move, remove or show on demand.
 - **Mobile**: how the composition adapts and what stays above the fold.
 - **States**: the behavior in loading, empty, error, success and no-permission, as applicable.
 - **System**: the components and tokens reused, and any kit extension, only for a pattern that repeats.
+- **Preserved**: what stays as it is, and why it works.
 - **Why**: how this makes the task easier, tied to finding IDs.
 
 ## 4. Validation plan

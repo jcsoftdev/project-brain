@@ -1,4 +1,5 @@
 import { join, dirname } from "node:path";
+import { RETIRED_SKILLS, predecessorsOf } from "./retired-skills.js";
 import { homedir } from "node:os";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
@@ -12,16 +13,17 @@ import recordSkillMd from "../../templates/skills/brain-record/SKILL.md" with { 
 import recordScript from "../../templates/skills/brain-record/assets/record.mjs" with { type: "text" };
 import recordBuildVideo from "../../templates/skills/brain-record/assets/build-video.sh" with { type: "text" };
 import recordPitfalls from "../../templates/skills/brain-record/references/pitfalls.md" with { type: "text" };
-import designReviewSkillMd from "../../templates/skills/brain-design-review/SKILL.md" with { type: "text" };
-import designReviewAudit from "../../templates/skills/brain-design-review/references/audit.md" with { type: "text" };
-import designReviewProbes from "../../templates/skills/brain-design-review/references/probes.md" with { type: "text" };
-import designReviewFixLoop from "../../templates/skills/brain-design-review/references/fix-loop.md" with { type: "text" };
-import qaOnlySkillMd from "../../templates/skills/brain-qa-only/SKILL.md" with { type: "text" };
-import qaOnlyReport from "../../templates/skills/brain-qa-only/references/report.md" with { type: "text" };
-import uxReviewSkillMd from "../../templates/skills/brain-ux-review/SKILL.md" with { type: "text" };
-import uxReviewProtocol from "../../templates/skills/brain-ux-review/references/protocol.md" with { type: "text" };
-import uxReviewReport from "../../templates/skills/brain-ux-review/references/report.md" with { type: "text" };
-import uxReviewDelegation from "../../templates/skills/brain-ux-review/references/delegation.md" with { type: "text" };
+import visualQaSkillMd from "../../templates/skills/brain-visual-qa/SKILL.md" with { type: "text" };
+import visualQaAudit from "../../templates/skills/brain-visual-qa/references/audit.md" with { type: "text" };
+import visualQaProbes from "../../templates/skills/brain-visual-qa/references/probes.md" with { type: "text" };
+import visualQaFixLoop from "../../templates/skills/brain-visual-qa/references/fix-loop.md" with { type: "text" };
+import bugHuntSkillMd from "../../templates/skills/brain-bug-hunt/SKILL.md" with { type: "text" };
+import bugHuntReport from "../../templates/skills/brain-bug-hunt/references/report.md" with { type: "text" };
+import uxRedesignSkillMd from "../../templates/skills/brain-ux-redesign/SKILL.md" with { type: "text" };
+import uxRedesignProtocol from "../../templates/skills/brain-ux-redesign/references/protocol.md" with { type: "text" };
+import uxRedesignReport from "../../templates/skills/brain-ux-redesign/references/report.md" with { type: "text" };
+import uxRedesignDelegation from "../../templates/skills/brain-ux-redesign/references/delegation.md" with { type: "text" };
+import uxRedesignDistribution from "../../templates/skills/brain-ux-redesign/references/distribution.md" with { type: "text" };
 
 // A. Product & intent
 import functional from "../../templates/skills/brain-audit/references/functional.md" with { type: "text" };
@@ -240,23 +242,24 @@ export const BRAIN_RECORD_FILES: Record<string, string> = {
   "references/pitfalls.md": recordPitfalls,
 };
 
-export const BRAIN_DESIGN_REVIEW_FILES: Record<string, string> = {
-  "SKILL.md": designReviewSkillMd,
-  "references/audit.md": designReviewAudit,
-  "references/probes.md": designReviewProbes,
-  "references/fix-loop.md": designReviewFixLoop,
+export const BRAIN_VISUAL_QA_FILES: Record<string, string> = {
+  "SKILL.md": visualQaSkillMd,
+  "references/audit.md": visualQaAudit,
+  "references/probes.md": visualQaProbes,
+  "references/fix-loop.md": visualQaFixLoop,
 };
 
-export const BRAIN_QA_ONLY_FILES: Record<string, string> = {
-  "SKILL.md": qaOnlySkillMd,
-  "references/report.md": qaOnlyReport,
+export const BRAIN_BUG_HUNT_FILES: Record<string, string> = {
+  "SKILL.md": bugHuntSkillMd,
+  "references/report.md": bugHuntReport,
 };
 
-export const BRAIN_UX_REVIEW_FILES: Record<string, string> = {
-  "SKILL.md": uxReviewSkillMd,
-  "references/protocol.md": uxReviewProtocol,
-  "references/report.md": uxReviewReport,
-  "references/delegation.md": uxReviewDelegation,
+export const BRAIN_UX_REDESIGN_FILES: Record<string, string> = {
+  "SKILL.md": uxRedesignSkillMd,
+  "references/protocol.md": uxRedesignProtocol,
+  "references/report.md": uxRedesignReport,
+  "references/delegation.md": uxRedesignDelegation,
+  "references/distribution.md": uxRedesignDistribution,
 };
 
 /**
@@ -266,15 +269,36 @@ export const BRAIN_UX_REVIEW_FILES: Record<string, string> = {
  */
 export const SKILL_MANIFESTS: Record<string, Record<string, string>> = {
   "brain-audit": BRAIN_AUDIT_FILES,
+  "brain-bug-hunt": BRAIN_BUG_HUNT_FILES,
   "brain-commit": BRAIN_COMMIT_FILES,
-  "brain-design-review": BRAIN_DESIGN_REVIEW_FILES,
   "brain-okf": BRAIN_OKF_FILES,
-  "brain-qa-only": BRAIN_QA_ONLY_FILES,
   "brain-record": BRAIN_RECORD_FILES,
   "brain-style": BRAIN_STYLE_FILES,
-  "brain-ux-review": BRAIN_UX_REVIEW_FILES,
+  "brain-ux-redesign": BRAIN_UX_REDESIGN_FILES,
+  "brain-visual-qa": BRAIN_VISUAL_QA_FILES,
   "brain-worktree": BRAIN_WORKTREE_FILES,
 };
+
+export { RETIRED_SKILLS };
+
+export async function retireSkills(dir: string, names: string[]): Promise<string[]> {
+  const retired: string[] = [];
+  for (const name of names) {
+    const skillDir = join(dir, name);
+    if ((await inspectOwnership(skillDir)) !== "ours") continue;
+    await removeSkill(skillDir);
+    if ((await inspectOwnership(skillDir)) !== "ours") retired.push(skillDir);
+  }
+  return retired;
+}
+
+async function supersededIn(dir: string): Promise<string[]> {
+  const superseded: string[] = [];
+  for (const [retired, successor] of Object.entries(RETIRED_SKILLS)) {
+    if ((await inspectOwnership(join(dir, successor))) === "ours") superseded.push(retired);
+  }
+  return superseded;
+}
 
 /**
  * Ownership marker written into SKILL.md's frontmatter. Only files
@@ -516,6 +540,7 @@ export async function installOneSkill(
     removed.push(...(await pruneOrphans(skillDir, previous.files, manifest)));
     await writeFile(join(skillDir, STAMP_FILE), renderStamp(manifest), "utf8");
     written.push(skillDir);
+    removed.push(...(await retireSkills(dir, predecessorsOf(name))));
   }
 
   return { written, skipped, removed };
@@ -616,6 +641,7 @@ export interface RefreshResult {
   skipped: SkippedTarget[];
   /** Files a previous stamp recorded that this build no longer ships. */
   removed: string[];
+  retired: string[];
 }
 
 /**
@@ -626,7 +652,7 @@ export interface RefreshResult {
  * were never invited into.
  */
 async function rootIsAdopted(dir: string): Promise<boolean> {
-  for (const name of Object.keys(SKILL_MANIFESTS)) {
+  for (const name of [...Object.keys(SKILL_MANIFESTS), ...Object.keys(RETIRED_SKILLS)]) {
     if ((await inspectOwnership(join(dir, name))) === "ours") return true;
   }
   return false;
@@ -690,6 +716,7 @@ export async function refreshStaleSkills(
   const upToDate: string[] = [];
   const skipped: SkippedTarget[] = [];
   const removed: string[] = [];
+  const retired: string[] = [];
 
   for (const dir of targetDirs) {
     const adopted = await rootIsAdopted(dir);
@@ -742,7 +769,8 @@ export async function refreshStaleSkills(
         // happened to trigger this check.
       }
     }
+    retired.push(...(await supersededIn(dir).then((names) => retireSkills(dir, names)).catch(() => [])));
   }
 
-  return { refreshed, added, upToDate, skipped, removed };
+  return { refreshed, added, upToDate, skipped, removed, retired };
 }

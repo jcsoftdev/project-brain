@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.js";
 import { DATA_DIR } from "../constants.js";
+import { successorOf } from "../rules/retired-skills.js";
 
 /**
  * `~/.project-brain/skills.json`: one file for the per-prompt skill picker and the compact skill
@@ -67,6 +68,7 @@ export function readSkillsConfig(dataDir: string = DATA_DIR, env: Env = process.
     // No file: the defaults stand.
   }
   const config = { ...DEFAULT_SKILLS_CONFIG, ...fromFile };
+  if (config.general) config.general = [...new Set(config.general.map(successorOf))];
   if (env.BRAIN_SKILL_PICKER === "0") config.picker = false;
   const ceiling = Number.parseInt(env.BRAIN_SKILL_PICK_MAX ?? "", 10);
   if (Number.isInteger(ceiling) && ceiling > 0) config.pickCeiling = ceiling;

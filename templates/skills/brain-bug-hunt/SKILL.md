@@ -1,5 +1,5 @@
 ---
-name: brain-qa-only
+name: brain-bug-hunt
 description: "Trigger: qa report only, just report bugs, test but don't fix, QA this branch, find bugs without fixing, prueba y reporta, reproduce and document. Explores a browser, API, CLI or worker surface and reports reproducible bugs with evidence; never edits product code."
 license: Apache-2.0
 metadata:
@@ -17,7 +17,7 @@ metadata:
 
 ## Activation Contract
 
-Use when the ask is to find and document bugs, not to fix them. Design judgment: `brain-design-review`. UX of whole tasks and flows: `brain-ux-review`. Every screen of a product and an MVP verdict: `mvp-ui-review`. Recording a demo: `brain-record`.
+Use when the ask is to find and document bugs, not to fix them. Design judgment: `brain-visual-qa`. UX of whole tasks and flows: `brain-ux-redesign`. Every screen of a product and an MVP verdict: `mvp-ui-review`. Recording a demo: `brain-record`.
 
 ## Hard Rules
 

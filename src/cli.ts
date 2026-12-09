@@ -84,7 +84,7 @@ if (!SKIPS_PREAMBLE.includes(command as string) && !WANTS_HELP) {
       const { join } = await import("node:path");
       const { homedir } = await import("node:os");
       const selectionPath = join(homedir(), ".project-brain", "setup-selection.json");
-      const { refreshed, added } = await refreshStaleSkills(knownSkillRoots(), selectionPath);
+      const { refreshed, added, retired } = await refreshStaleSkills(knownSkillRoots(), selectionPath);
       if (refreshed.length > 0) {
         console.error(`  project-brain: refreshed ${refreshed.length} skill(s) to match this version`);
       }
@@ -92,6 +92,9 @@ if (!SKIPS_PREAMBLE.includes(command as string) && !WANTS_HELP) {
       // time is news, and the host may need a reload before it is usable.
       if (added.length > 0) {
         console.error(`  project-brain: installed ${added.length} new skill(s) — reload your agent to pick them up`);
+      }
+      if (retired.length > 0) {
+        console.error(`  project-brain: removed ${retired.length} skill(s) now shipped under a new name — reload your agent`);
       }
     } catch {
       /* fail-silent — a skills directory must never break a command */

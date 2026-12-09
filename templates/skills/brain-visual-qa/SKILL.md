@@ -1,5 +1,5 @@
 ---
-name: brain-design-review
+name: brain-visual-qa
 description: "Trigger: design review, design audit, visual QA, revisa el diseño, AI slop, polish this UI, audit and fix the design, does this look designed. Audits a rendered UI like a designer, scores it, then fixes the findings one commit each and re-verifies."
 license: Apache-2.0
 metadata:
@@ -17,7 +17,7 @@ metadata:
 
 ## Activation Contract
 
-Use when a live or local UI must be judged on how it looks and feels, and the findings should be fixed. Report-only: use `brain-qa-only`. Task flows, navigation and error recovery: `brain-ux-review`. Whole-product MVP verdict: `mvp-ui-review`. Building new UI: `impeccable`.
+Use when a live or local UI must be judged on how it looks and feels, and the findings should be fixed. Report-only: use `brain-bug-hunt`. Task flows, navigation, error recovery and what goes where on a screen: `brain-ux-redesign`. Whole-product MVP verdict: `mvp-ui-review`. Building new UI: `impeccable`.
 
 ## Hard Rules
 
@@ -52,11 +52,11 @@ Use when a live or local UI must be judged on how it looks and feels, and the fi
 6. Report baseline: Design Score and AI Slop Score (A-F), per-category grades, quick wins (3-5, under 30 minutes each).
 7. Triage by impact, then fix loop (`references/fix-loop.md`): locate, smallest CSS-first change, commit, re-render, classify verified, best-effort or reverted.
 8. Re-audit affected pages. If a score got worse, say so first.
-9. Save pitfalls worth keeping to engram (`mem_save`, topic `design-review/<project>`); a lasting constraint goes to the OKF bundle through `brain-okf`.
+9. Save pitfalls worth keeping to engram (`mem_save`, topic `visual-qa/<project>`); a lasting constraint goes to the OKF bundle through `brain-okf`.
 
 ## Output Contract
 
-Report in `.design-review/<date>/report.md` (git-excluded, never tracked): scores before and after, findings (id, category, impact, evidence, fix status, commit SHA), before/after screenshot pairs, deferred list, one-line PR summary. Show the key screenshots inline with `Read`. Update `TODOS.md` only if it exists. State what was not covered.
+Report in `.visual-qa/<date>/report.md` (git-excluded, never tracked): scores before and after, findings (id, category, impact, evidence, fix status, commit SHA), before/after screenshot pairs, deferred list, one-line PR summary. Show the key screenshots inline with `Read`. Update `TODOS.md` only if it exists. State what was not covered.
 
 ## References
 

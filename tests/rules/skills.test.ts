@@ -983,3 +983,123 @@ describe("refreshStaleSkills with a selection", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe("retired skill names", () => {
+  let dir: string;
+  let root: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "pb-retired-"));
+    root = join(dir, "skills");
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function plantOurs(name: string): Promise<string> {
+    const skillDir = join(root, name);
+    await mkdir(join(skillDir, "references"), { recursive: true });
+    await writeFile(join(skillDir, "SKILL.md"), `---\nname: ${name}\nmetadata:\n  ${GENERATOR_MARKER}\n---\n`);
+    await writeFile(join(skillDir, "references", "protocol.md"), "older content\n");
+    await writeFile(join(skillDir, STAMP_FILE), "an-older-release\nSKILL.md\nreferences/protocol.md\n");
+    return skillDir;
+  }
+
+  it("maps every retired name to a shipped skill and never ships a retired name", async () => {
+    const { RETIRED_SKILLS } = await import("../../src/rules/skills.js");
+    for (const [retired, successor] of Object.entries(RETIRED_SKILLS)) {
+      expect(SKILL_MANIFESTS[successor], `${retired} points at an unshipped ${successor}`).toBeDefined();
+      expect(SKILL_MANIFESTS[retired], `${retired} is still shipped`).toBeUndefined();
+    }
+  });
+
+  it("replaces an installed retired skill with its successor on refresh", async () => {
+    const old = await plantOurs("brain-ux-review");
+
+    const result = await refreshStaleSkills([root]);
+
+    expect(existsSync(old)).toBe(false);
+    expect(result.retired).toEqual([old]);
+    expect(result.added).toContain(join(root, "brain-ux-redesign"));
+  });
+
+  it("leaves a hand-written skill that reuses a retired name alone", async () => {
+    await installSkill([root]);
+    const handWritten = join(root, "brain-qa-only");
+    await mkdir(handWritten, { recursive: true });
+    await writeFile(join(handWritten, "SKILL.md"), "---\nname: brain-qa-only\n---\nmine\n");
+
+    const result = await refreshStaleSkills([root]);
+
+    expect(await readFile(join(handWritten, "SKILL.md"), "utf8")).toContain("mine");
+    expect(result.retired).toEqual([]);
+  });
+
+  it("carries a selected retired skill over to its successor", async () => {
+    const { saveSelection } = await import("../../src/setup/selection.js");
+    const selectionPath = join(dir, "setup-selection.json");
+    await installSkill([root]);
+    await removeSkill(join(root, "brain-visual-qa"));
+    const old = await plantOurs("brain-design-review");
+    await saveSelection(selectionPath, ["skill:brain-design-review"], ["skill:brain-design-review"], "0.50.1");
+
+    const result = await refreshStaleSkills([root], selectionPath);
+
+    expect(existsSync(old)).toBe(false);
+    expect(result.added).toContain(join(root, "brain-visual-qa"));
+  });
+
+  it("does not carry over a successor the user declined by its new name", async () => {
+    const { saveSelection } = await import("../../src/setup/selection.js");
+    const selectionPath = join(dir, "setup-selection.json");
+    await installSkill([root]);
+    await removeSkill(join(root, "brain-visual-qa"));
+    const old = await plantOurs("brain-design-review");
+    await saveSelection(
+      selectionPath,
+      ["skill:brain-design-review"],
+      ["skill:brain-design-review", "skill:brain-visual-qa"],
+      "0.51.0"
+    );
+
+    const result = await refreshStaleSkills([root], selectionPath);
+
+    expect(existsSync(join(root, "brain-visual-qa"))).toBe(false);
+    expect(existsSync(old)).toBe(true);
+    expect(result.retired).toEqual([]);
+  });
+
+  it("keeps a retired skill the user declined declined under its new name", async () => {
+    const { saveSelection, loadSelection, membership } = await import("../../src/setup/selection.js");
+    const selectionPath = join(dir, "setup-selection.json");
+    await installSkill([root]);
+    await removeSkill(join(root, "brain-visual-qa"));
+    await saveSelection(selectionPath, ["skill:brain-audit"], ["skill:brain-audit", "skill:brain-design-review"], "0.50.1");
+
+    const result = await refreshStaleSkills([root], selectionPath);
+
+    expect(existsSync(join(root, "brain-visual-qa"))).toBe(false);
+    expect(result.added).toEqual([]);
+    expect(membership(await loadSelection(selectionPath), "skill:brain-visual-qa")).toBe("declined");
+  });
+
+  it("reports nothing retired when the old copy could not be removed", async () => {
+    const old = await plantOurs("brain-ux-review");
+    await rm(join(old, STAMP_FILE));
+
+    const first = await refreshStaleSkills([root]);
+    const second = await refreshStaleSkills([root]);
+
+    expect(first.retired).toEqual([]);
+    expect(second.retired).toEqual([]);
+  });
+
+  it("removes the retired copy when setup installs the successor", async () => {
+    const { installOneSkill } = await import("../../src/rules/skills.js");
+    const old = await plantOurs("brain-qa-only");
+
+    const result = await installOneSkill([root], "brain-bug-hunt");
+
+    expect(existsSync(old)).toBe(false);
+    expect(result.written).toEqual([join(root, "brain-bug-hunt")]);
+  });
+});

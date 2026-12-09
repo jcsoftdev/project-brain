@@ -51,18 +51,23 @@ Record per step: screen, what the user must decide, what changed in state, alter
 - Alignment, type scale, contrast and copy: consistent with the design system, readable, and specific?
 - Responsive: on mobile, does the priority order survive, and are actions reachable?
 - For each screen, name what should move up, move down, be grouped, moved, removed or shown on demand.
+- Measure it: the space budget, inversions and attention levels in `distribution.md` turn these questions into numbers.
 
 ### 4. Accessibility and integration
 
 WCAG 2.2 AA criteria to check at minimum:
 
+- 1.4.1 use of color;
 - 1.4.3 contrast;
+- 1.4.10 reflow at 320 CSS px;
 - 1.4.11 non-text contrast;
 - 2.1.1 keyboard;
 - 2.4.3 focus order;
 - 2.4.7 focus visible;
 - 2.4.11 focus not obscured;
+- 2.5.7 dragging movements;
 - 2.5.8 target size, at least 24x24 CSS px;
+- 3.2.6 consistent help;
 - 3.3.1 error identification;
 - 3.3.2 labels or instructions;
 - 3.3.7 redundant entry;
@@ -72,7 +77,7 @@ WCAG 2.2 AA criteria to check at minimum:
 Integration: do the patterns hold together across these conditions?
 
 - roles and permissions, including a user who lacks permission;
-- states: loading, empty, error, success, partial;
+- states: first use, loading, empty, error, success, partial, offline;
 - data volume: none, one, typical, and very many items, long text, long names.
 
 ## Evidence types

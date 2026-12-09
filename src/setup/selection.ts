@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, open, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.js";
+import { migrateRetiredIds } from "../rules/retired-skills.js";
 
 /**
  * Where a unit stands with this user.
@@ -40,8 +41,10 @@ export async function loadSelection(path: string): Promise<Selection | null> {
       version: 1,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
       binaryVersion: typeof parsed.binaryVersion === "string" ? parsed.binaryVersion : "",
-      selected: parsed.selected.filter((id): id is string => typeof id === "string"),
-      declined: parsed.declined.filter((id): id is string => typeof id === "string"),
+      ...migrateRetiredIds(
+        parsed.selected.filter((id): id is string => typeof id === "string"),
+        parsed.declined.filter((id): id is string => typeof id === "string")
+      ),
     };
   } catch {
     return null;

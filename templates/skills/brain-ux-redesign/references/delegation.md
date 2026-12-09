@@ -22,8 +22,9 @@ Product and access: <URL / repo / screenshots>, signed-in session: <yes/no, whic
 User and role: <...>. Product goal: <...>. Design system: <DESIGN.md, tokens, kit>.
 Task: <user goal, no route>. Entry point: <...>. Success criterion: <...>.
 Also walk: wrong-choice path <...>, failure path <...>, return visit.
-Viewports: desktop 1440, mobile 375x812x3,mobile,touch (if relevant).
-Read first: <skill dir>/references/protocol.md (four levels, evidence types).
+Viewports: desktop 1440, tablet 768, mobile 375x812x3,mobile,touch (if relevant); reflow at 320.
+Read first: <skill dir>/references/protocol.md (four levels, evidence types)
+and <skill dir>/references/distribution.md (space budget, region probe).
 Rules: chrome-devtools first; non-local targets read-only; never type passwords;
 never invent data; mark unverified claims as hypothesis; close your tabs.
 Return (under 600 words): step list with screenshot paths; findings as rows

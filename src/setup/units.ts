@@ -133,13 +133,13 @@ export interface SetupUnit {
 /** One-line descriptions, kept beside the ids they belong to. */
 const SKILL_DESCRIPTIONS: Record<string, string> = {
   "brain-audit": "whole-project audit: dead code, orphan UI, broken flows, security findings",
+  "brain-bug-hunt": "finds and documents reproducible bugs with evidence, never edits product code",
   "brain-commit": "writes commit messages in the convention the repository already uses",
-  "brain-design-review": "audits a rendered UI like a designer, scores it, fixes findings one commit each",
   "brain-okf": "records the reasoning behind code as an Open Knowledge Format concept",
-  "brain-qa-only": "finds and documents reproducible bugs with evidence, never edits product code",
   "brain-record": "records a branch's flow as video evidence for a PR or ticket",
   "brain-style": "keeps generated code architecture-first and declarative — no comments, the why goes to the commit or the knowledge bundle",
-  "brain-ux-review": "walks real user tasks, diagnoses the UX with evidence, redesigns the flows and plans their validation",
+  "brain-ux-redesign": "walks real user tasks, measures how each screen spends its space, diagnoses the UX with evidence, redesigns the flows and plans their validation",
+  "brain-visual-qa": "audits a rendered UI like a designer, scores it, fixes findings one commit each",
   "brain-worktree": "gives an isolated worktree its own brain and its own port",
 };
 
@@ -193,9 +193,11 @@ export function skillUnits(): SetupUnit[] {
     },
 
     async remove(ctx: SetupContext): Promise<void> {
-      const { removeSkill } = await import("../rules/skills.js");
+      const { removeSkill, retireSkills } = await import("../rules/skills.js");
+      const { predecessorsOf } = await import("../rules/retired-skills.js");
       for (const root of ctx.skillTargetDirs) {
         await removeSkill(join(root, name));
+        await retireSkills(root, predecessorsOf(name));
       }
     },
   }));
