@@ -25,6 +25,9 @@ cheaper inline. Delegate when the work is 4+ files of exploration, or any
 read-then-write pair where the reading would otherwise land in your context and
 stay there.
 
+A sub-agent is offered, never required. Sending fact-finding to one that the
+parent then repeats anyway pays for the same lookups twice.
+
 ### Close every delegation with the report contract
 
 A sub-agent's hand-back stays in your context until it compacts, so ask for a
@@ -43,12 +46,17 @@ and because the fast tier is far cheaper than the rest — see Relative cost.
 A task the table already puts at `deep` goes there first: a wrong answer from a
 cheaper tier costs a retry plus the parent's turns spent acting on it.
 
-### Verification must be asymmetric
+### Check the finished work, once
 
-Never verify with the model that produced the work — same blind spots, and it
-rubber-stamps its own output. This is why adversarial review sits at `deep`
-even when the code under review was written at `balanced`. The point is not a
-better reader; it is a different one.
+Run one check on the finished result against clear completion criteria, send
+specific failures back, and cap the retries. Reviewing every intermediate step
+or tool call adds cost without catching more
+(https://claude.dev/blog/unhobbling-agent-harnesses).
+
+When that final check is a review, give it a different reader than the one that
+wrote the work: the same model shares its blind spots. This is why adversarial
+review sits at `deep` even when the code under review was written at
+`balanced`.
 
 ### Effort is a second axis
 

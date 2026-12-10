@@ -81,7 +81,8 @@ describe("getModelRoutingSection", () => {
     for (const heading of [
       "When NOT to delegate",
       "Escalate",
-      "asymmetric",
+      "finished work, once",
+      "different reader",
       "second axis",
       "parallel",
     ]) {

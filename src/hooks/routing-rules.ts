@@ -61,7 +61,7 @@ export async function buildRoutingReminder(
         hookEventName: "SessionStart",
         additionalContext: fencedForGate(
           ((await rulesPointToSkill(resolvedRulesPath))
-            ? `Model routing for delegated agents: load the \`${ROUTING_SKILL_NAME}\` skill before any Agent/Task call.`
+            ? `Model routing for delegated agents: when you delegate, pick the model from the \`${ROUTING_SKILL_NAME}\` skill; delegating is optional.`
             : 'Model routing for delegated agents: the "Model routing for delegated agents" table ' +
                 "in this project's rules file is current — follow it; not repeated here.") +
             `\n${REPORT_CONTRACT_LINE}\n${READ_BEFORE_EDIT_LINE}`

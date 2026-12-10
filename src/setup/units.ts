@@ -752,13 +752,15 @@ export function guidanceUnits(): SetupUnit[] {
 
     hookUnit({
       id: "hooks:skill-gate",
-      label: "Mandatory skills gate",
+      label: "Skills gate",
       description:
         "denies a tool call until the agent that makes it has loaded the skill it needs: brain-style before editing a code file, " +
         "work-unit-commits before a commit over 400 changed lines, gentle-ai-review or code-review before delegating a review; " +
-        "only for skills that are installed (Claude Code only); local, nothing leaves the machine",
+        "only for skills that are installed (Claude Code only); local, nothing leaves the machine; " +
+        "opt-in because every deny costs the agent a skill load and a resent call",
       probe: "project-brain skill-gate",
       strictOf: () => false,
+      defaultSelected: false,
       load: async () => {
         const m = await import("../hooks/claude-settings.js");
         return { upsert: m.upsertSkillGateHooks, remove: m.removeSkillGateHooks };

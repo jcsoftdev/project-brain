@@ -61,7 +61,7 @@ For each module stub in docs/modules/:
 2. Fill in each section (Purpose, Key Files, Dependencies, Data Flow, Gotchas, Last Updated).
 3. Call add_knowledge with the filled content, source: "docs/modules/<name>.md",
    tags: ["module", "<name>"].
-Do this automatically when you open a project session and a stub is unfilled.
+Fill a stub when your task already took you through that module, not as a separate job at session start.
 `;
 }
 

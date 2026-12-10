@@ -73,7 +73,7 @@ export async function getModelRoutingSkill(
   const body = await getModelRoutingSection(registrar, resolved);
   return `---
 name: ${ROUTING_SKILL_NAME}
-description: "Trigger: before any Agent/Task call, spawning or delegating to a sub-agent, choosing a model or tier for delegated work, reviewing a delegation's cost. Maps task kinds to the fast/balanced/deep tier and the model to pass."
+description: "Trigger: choosing a model or tier for a sub-agent, spawning or delegating to a sub-agent, reviewing a delegation's cost. Maps task kinds to the fast/balanced/deep tier and the model to pass."
 license: Apache-2.0
 metadata:
   author: jcsoftdev
@@ -103,7 +103,7 @@ export async function getModelRoutingPointer(registrar: AIToolRegistrar): Promis
 
 <!-- model-routing-version: ${ROUTING_CONTENT_VERSION} -->
 
-Before any Agent/Task call, load the \`${ROUTING_SKILL_NAME}\` skill and pick the sub-agent's tier from it.${label}
+When you delegate, pick the sub-agent's tier from the \`${ROUTING_SKILL_NAME}\` skill. Delegating is a choice, not a step: work that fits in your own context is cheaper inline.${label}
 Optional overrides live in \`${ROUTING_CONFIG_PATH}\` and are already applied to the skill; do not read the file before delegating.`;
 }
 
