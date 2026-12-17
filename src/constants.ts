@@ -345,6 +345,7 @@ export const MODEL_ROUTING: ReadonlyArray<{
   { task: "Review a diff/PR for obvious issues", tier: "balanced", why: "pattern matching against conventions" },
   { task: "Resolve a git conflict", tier: "balanced", why: "needs surrounding context + logic" },
   { task: "Debug a failure with a known cause", tier: "balanced", why: "the diagnosis is done; this is the fix" },
+  { task: "Run tests or checks and report pass/fail", tier: "balanced", why: "a failing run needs its cause read, not just counted" },
   { task: "Debug a failure whose root cause is unknown", tier: "deep", why: "cheap models pattern-match a plausible cause and stop" },
   { task: "Adversarial / blind verification review", tier: "deep", why: "must genuinely try to refute, not rubber-stamp" },
   { task: "Architecture or design decision", tier: "deep", why: "weighs competing tradeoffs" },
@@ -359,7 +360,7 @@ export const MODEL_ROUTING: ReadonlyArray<{
  * a user who accepted the section once kept that text forever, and every later
  * improvement stopped at their machine.
  */
-export const ROUTING_CONTENT_VERSION = 8;
+export const ROUTING_CONTENT_VERSION = 9;
 
 /** Bumped whenever the readable-replies block written into ~/.claude/CLAUDE.md changes, so setup reports it stale. */
 export const READABLE_REPLIES_VERSION = 1;
@@ -379,8 +380,7 @@ export type HostRoutingModels = Record<RoutingTier, string | null>;
  */
 export const DEFAULT_HOST_MODELS: Record<string, HostRoutingModels> = {
   claude: { fast: "haiku", balanced: "sonnet", deep: "opus" },
-  // Codex has one flagship: depth comes from reasoning effort, not a third model.
-  codex: { fast: "gpt-5.4-mini", balanced: "gpt-5.4", deep: "gpt-5.4" },
+  codex: { fast: "gpt-6-luna", balanced: "gpt-6.2-sol", deep: "gpt-6.3-astra" },
   gemini: { fast: null, balanced: null, deep: null },
   // Cursor exposes a literal "fast" tier; anything deeper is `inherit` or a pinned id.
   cursor: { fast: "fast", balanced: null, deep: null },

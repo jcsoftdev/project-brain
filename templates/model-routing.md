@@ -16,7 +16,7 @@ Shortcut: sub-agent output is yes/no or a list → fast. Output is code or
 synthesis → balanced. Output is "which approach is better" → deep.
 
 **On {{hostName}}:** {{howToApply}}
-{{labelRule}}{{advisorRule}}
+{{labelRule}}{{advisorRule}}{{agentDefinitionRule}}
 ### When NOT to delegate
 
 Delegation is not free — it pays a full context bootstrap before the sub-agent
@@ -27,6 +27,25 @@ stay there.
 
 A sub-agent is offered, never required. Sending fact-finding to one that the
 parent then repeats anyway pays for the same lookups twice.
+
+Never delegate waiting. A sub-agent spawned to poll a running job, watch its
+output or wait for a review pays a full context bootstrap to sit idle: wait on
+the job yourself.
+
+### Split by context, never by role
+
+Give a sub-agent a slice of work whose context it can own: an independent
+research path, a component behind a clean interface, or a black-box check that
+only needs the criteria and the commands. Do not run one piece of work through a
+planner → implementer → tester → reviewer pipeline: every handoff loses context,
+and such pipelines spend more tokens coordinating than working. The agent that
+writes a feature also writes its tests, because it already holds the context.
+The one exception is a single check of the finished work (see below), which
+needs only the criteria.
+Expect a multi-agent run to cost 3–10× the tokens of one agent doing the same
+work, so split only when context pollution, real parallelism or conflicting
+tools pay for it
+(https://claude.com/blog/building-multi-agent-systems-when-and-how-to-use-them).
 
 ### Close every delegation with the report contract
 
@@ -77,7 +96,7 @@ cost the same tokens as three in sequence, and a third of the wall-clock.
 
 Per token, at list price, the gaps are uneven. On the Claude lineup, fast to
 balanced (Haiku 5.5 to Sonnet 5.5) is about 20×, balanced to deep (Sonnet 5.5
-to Opus 5.5) is 2×, and Fable 5.1 is 2.5× Opus. So moving a lookup down to fast
+to Opus 5.5) is 2×, and Fable 5.2 is 2× Opus. So moving a lookup down to fast
 saves far more than moving a judgment call down from deep, and a failed fast
 attempt retried one tier up still costs a fraction of starting at balanced.
 Between balanced and deep the price rarely settles the choice: what does is the

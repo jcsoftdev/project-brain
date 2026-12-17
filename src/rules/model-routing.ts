@@ -53,6 +53,7 @@ export async function getModelRoutingSection(
     .replace(/\{\{howToApply\}\}/g, routing.howToApply)
     .replace(/\{\{labelRule\}\}/g, renderLabelRule(routing.labelField))
     .replace(/\{\{advisorRule\}\}/g, routing.hostKey === "claude" ? ADVISOR_RULE : "")
+    .replace(/\{\{agentDefinitionRule\}\}/g, routing.hostKey === "claude" ? CLAUDE_AGENT_DEFINITION_RULE : "")
     .replace(/\{\{reportContract\}\}/g, REPORT_CONTRACT)
     .replace(/\{\{configPath\}\}/g, ROUTING_CONFIG_PATH);
 }
@@ -170,6 +171,29 @@ transcript and is billed at the advisor model's rates.
 \`CLAUDE_CODE_SUBAGENT_MODEL\` is only a default: the Agent call's \`model\` and an
 agent's frontmatter \`model:\` still win, and the built-in Explore and Plan
 sub-agents ignore it (https://code.claude.com/docs/en/sub-agents.md).
+`;
+
+const CLAUDE_AGENT_DEFINITION_RULE = `
+### Agent definitions (Claude Code)
+
+When the call names no model, \`general-purpose\`, \`Plan\` and the built-in
+\`Explore\` run on the parent's model (\`general-purpose\` also honours
+\`CLAUDE_CODE_SUBAGENT_MODEL\`), and \`general-purpose\` loads every CLAUDE.md. A
+user agent named \`Explore\` with \`model: haiku\` replaces the built-in and keeps
+its own model, which moves locate-style exploration to the fast tier; pass
+\`model: sonnet\` for a question about how something works.
+
+\`omitClaudeMd: true\` in an agent's frontmatter skips the user and project
+CLAUDE.md files. Restate in the delegation prompt any rule that agent must
+follow.
+
+Keep each agent's \`description\` short: Claude chooses agents by reading them all,
+and the detail belongs in the agent's body, which loads only when it runs
+(https://code.claude.com/docs/en/sub-agents.md).
+
+Haiku 5.5 bills input at five times its base rate once a prompt passes 100k
+tokens, so a Haiku agent stays cheap only while its context stays small: give
+it a scoped question, never a transcript.
 `;
 
 // Deliberately no re-export of a zero-arg variant. A caller who does not know

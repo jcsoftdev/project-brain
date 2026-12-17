@@ -557,12 +557,12 @@ The lane is not trusted until it is verified. A detached `project-brain lane-ver
 
 Setup also writes model-routing guidance into each detected host's rules file: which **tier** — `fast`, `balanced`, or `deep` — a delegated sub-agent should run at for a given kind of task, and how to set that tier *on that host*.
 
-Tiers rather than model names, because four of the six supported hosts default sub-agents to inheriting the parent's model and set the model in an agent-definition file rather than at the call — so "pass the `model` param" is true on Claude Code and false almost everywhere else. Each host gets its own text:
+Tiers rather than model names, because most supported hosts default sub-agents to inheriting the parent's model and set the model in an agent-definition file — so "pass the `model` param" is true on Claude Code and false almost everywhere else. Each host gets its own text:
 
 | Host | Where the model is chosen |
 | --- | --- |
 | Claude Code | per spawn — `model` on the Agent/Task call |
-| Codex | `~/.codex/agents/*.toml`; per-spawn needs `[features.multi_agent_v2]` |
+| Codex | `~/.codex/agents/*.toml`, `[agents]` defaults in `config.toml`, or the spawn request |
 | Gemini CLI | `~/.gemini/agents/*.md` frontmatter `model:` |
 | Cursor | sub-agent definition: `fast`, `inherit`, or a pinned id |
 | opencode | `opencode.json` → `agent.<name>.model` (`provider/model-id`) |

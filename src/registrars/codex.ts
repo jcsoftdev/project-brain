@@ -61,17 +61,15 @@ export class CodexRegistrar implements AIToolRegistrar {
     await writeSection(this.rulesFilePath(), rulesContent);
   }
 
-  // One flagship model: depth here comes from reasoning effort, not a third
-  // model. Per-spawn selection was removed after v5.6 and only returns behind
-  // an opt-in feature flag, so the agent file is the reliable route.
   routing: RoutingDescriptor = {
     hostKey: "codex",
     mechanism: "agent-definition",
     howToApply:
-      "pin the model in the agent's TOML under `~/.codex/agents/`. Without " +
-      "`[features.multi_agent_v2]` in `~/.codex/config.toml`, sub-agents inherit the parent's " +
-      "model and the spawn call cannot override it. Reach `deep` by raising " +
-      "`model_reasoning_effort`, not by switching model.",
+      "set `model` and `model_reasoning_effort` in the agent's TOML under `~/.codex/agents/`, " +
+      "set `[agents]` defaults in `~/.codex/config.toml`, or name the model in the spawn request. " +
+      "Without any of them, a sub-agent inherits the parent's model and effort. " +
+      "`gpt-6-luna` is the exception to starting low: Codex's docs start it at `high` effort. " +
+      "Raise effort before switching to a deeper model.",
     labelField: null,
     models: DEFAULT_HOST_MODELS.codex!,
   };

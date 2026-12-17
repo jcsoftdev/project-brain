@@ -93,7 +93,8 @@ describe("getModelRoutingSection", () => {
   it("prices the tiers at today's ratios, not the stale 1x/2x/4x multipliers", async () => {
     const content = await getModelRoutingSection(registrars[0]!, mergeRoutingConfig(null));
     expect(content).toContain("about 20×");
-    expect(content).toContain("2.5× Opus");
+    expect(content).toContain("2× Opus");
+    expect(content).not.toContain("Fable 5.1");
     expect(content).not.toContain("balanced ≈ 2×");
     expect(content).not.toContain("deep ≈ 4×");
   });
@@ -113,6 +114,33 @@ describe("getModelRoutingSection", () => {
     expect(content).toContain("not a free second opinion");
     expect(content).toContain("Explore and Plan");
     expect(content).toContain("still win");
+  });
+
+  it("forbids delegating a wait and splitting work by role, on every host", async () => {
+    for (const r of eligible) {
+      const content = await getModelRoutingSection(r, mergeRoutingConfig(null));
+      expect(content).toContain("Never delegate waiting");
+      expect(content).toContain("Split by context, never by role");
+    }
+  });
+
+  it("explains Claude Code's agent definition knobs only for Claude Code", async () => {
+    for (const r of eligible) {
+      const content = await getModelRoutingSection(r, mergeRoutingConfig(null));
+      const isClaude = r.routing!.hostKey === "claude";
+      expect(content.includes("omitClaudeMd")).toBe(isClaude);
+      expect(content.includes("general-purpose")).toBe(isClaude);
+      expect(content.includes("Haiku 5.5 bills input")).toBe(isClaude);
+    }
+  });
+
+  it("tells Codex every place it can set a sub-agent's model", async () => {
+    const codex = eligible.find((r) => r.routing!.hostKey === "codex")!;
+    const content = await getModelRoutingSection(codex, mergeRoutingConfig(null));
+    expect(content).toContain("[agents]");
+    expect(content).toContain("spawn request");
+    expect(content).not.toContain("multi_agent_v2");
+    expect(content).not.toContain("cannot override");
   });
 
   it("names Claude Code's model above deep only as an escalation", async () => {

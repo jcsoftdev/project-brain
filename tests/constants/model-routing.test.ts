@@ -60,6 +60,14 @@ describe("DEFAULT_HOST_MODELS", () => {
     });
   });
 
+  it("routes Codex across its current lineup instead of one flagship", () => {
+    expect(DEFAULT_HOST_MODELS.codex).toEqual({
+      fast: "gpt-6-luna",
+      balanced: "gpt-6.2-sol",
+      deep: "gpt-6.3-astra",
+    });
+  });
+
   it("uses null rather than a guess where no stable model name exists", () => {
     // opencode ids are provider-scoped (`provider/model-id`) and depend on the
     // user's configured provider — inventing one would ship a broken config.
