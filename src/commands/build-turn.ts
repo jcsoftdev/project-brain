@@ -6,7 +6,7 @@ import { acquirePidFileLock, defaultIsAlive } from "./sync-lock.js";
 export const BUILD_TURN_LOCK_FILE = "build-turn.lock";
 export const BUILD_TURN_POLL_MS = 1_000;
 export const BUILD_TURN_MAX_WAIT_MS = 20 * 60_000;
-export const BUILD_TURN_STALE_MS = 2 * 60 * 60_000;
+export const BUILD_TURN_STALE_MS = 45 * 60_000;
 
 const USAGE = "Usage: project-brain build-turn --pid <shell pid>";
 
@@ -62,5 +62,7 @@ export async function execute(args: string[], deps: BuildTurnDeps = {}): Promise
     (deps.log ?? console.error)(USAGE);
     return;
   }
-  await takeBuildTurn(shellPid, deps).catch(() => null);
+  await takeBuildTurn(shellPid, deps).catch((err: unknown) =>
+    (deps.log ?? console.error)(`project-brain: build turn unavailable (${err instanceof Error ? err.message : String(err)}); building without it.`),
+  );
 }

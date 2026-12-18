@@ -9,6 +9,8 @@
  *     sub-agent spawn that names no model.
  */
 
+import { BUILD_TURN_ALLOW_RULE } from "./build-turn.js";
+
 const HOOK_COMMAND = "project-brain search --stdin";
 
 const HOOK_COMMAND_ENTRY = {
@@ -605,6 +607,16 @@ export function removeBrowserRouteHook(existing: object | null): object {
 }
 
 const BUILD_TURN_HOOK_COMMAND = "project-brain build-turn-hook";
+function withAllowRule(base: Record<string, unknown>, rule: string, present: boolean): Record<string, unknown> {
+  const { permissions, ...rest } = base;
+  const current: Record<string, unknown> =
+    typeof permissions === "object" && permissions !== null && !Array.isArray(permissions) ? { ...(permissions as Record<string, unknown>) } : {};
+  const kept = (Array.isArray(current.allow) ? (current.allow as unknown[]) : []).filter((r) => r !== rule);
+  const allow = present ? [...kept, rule] : kept;
+  delete current.allow;
+  const next = allow.length > 0 ? { ...current, allow } : current;
+  return Object.keys(next).length > 0 ? { ...rest, permissions: next } : rest;
+}
 
 export function upsertBuildTurnHook(existing: object | null): object {
   const base: Record<string, unknown> =
@@ -619,7 +631,7 @@ export function upsertBuildTurnHook(existing: object | null): object {
     hooks: [{ type: "command", command: BUILD_TURN_HOOK_COMMAND, timeout: 5 }],
   });
 
-  return { ...base, hooks };
+  return { ...withAllowRule(base, BUILD_TURN_ALLOW_RULE, true), hooks };
 }
 
 export function removeBuildTurnHook(existing: object | null): object {
@@ -632,7 +644,7 @@ export function removeBuildTurnHook(existing: object | null): object {
 
   dropGroups(hooks, "PreToolUse", [BUILD_TURN_HOOK_COMMAND]);
 
-  return { ...base, hooks };
+  return { ...withAllowRule(base, BUILD_TURN_ALLOW_RULE, false), hooks };
 }
 
 const COMMIT_CHECK_COMMAND = "project-brain commit-check";
