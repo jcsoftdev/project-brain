@@ -160,7 +160,7 @@ export class LanceDbStore implements VectorStore {
   /** Distinct-module list per project, keyed by table name. Invalidated on any write path.
    * Evicted alongside its table entry — a project without an open table handle
    * has no business keeping a cached module list either. */
-  private modulesCache = new Map<string, string[]>();
+  private modulesCache = new Map<string, { version: number; modules: string[] }>();
 
   constructor(dbPath: string) {
     this.dbPath = dbPath;
@@ -444,13 +444,14 @@ export class LanceDbStore implements VectorStore {
 
   async listModules(project: string): Promise<string[]> {
     const name = this.tableName(project);
-    const cached = this.modulesCache.get(name);
-    if (cached) {
-      return [...cached];
-    }
     const table = await this.getTable(project);
     if (!table) {
       return [];
+    }
+    const version = await table.version();
+    const cached = this.modulesCache.get(name);
+    if (cached?.version === version) {
+      return [...cached.modules];
     }
     try {
       // No countRows() pre-check: query().toArray() on an empty table
@@ -458,7 +459,7 @@ export class LanceDbStore implements VectorStore {
       const rows = await table.query().select(["module"]).toArray();
       const modules = [...new Set(rows.map((r) => r.module as string))];
       modules.sort();
-      this.modulesCache.set(name, modules);
+      this.modulesCache.set(name, { version, modules });
       return [...modules];
     } catch (err) {
       // No FTS involved here, so any catch is a genuine failure — must not

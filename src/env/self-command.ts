@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { resolveLauncher } from "../server/supervisor.js";
 
 const BACKGROUND_LAUNCHER: readonly string[] = process.platform === "darwin" ? ["/usr/sbin/taskpolicy", "-b"] : [];
 
@@ -12,7 +13,7 @@ export function selfCommand(
 }
 
 export function backgroundSelfCommand(args: string[]): string[] {
-  return [...BACKGROUND_LAUNCHER, ...selfCommand(args)];
+  return [...BACKGROUND_LAUNCHER, ...resolveLauncher().argv, ...args];
 }
 
 export function spawnDetached(args: string[]): void {

@@ -35,4 +35,17 @@ describe("a long-lived store sees rows another connection wrote", () => {
     await Bun.sleep(OTHER_PROCESS_WRITES_VISIBLE_AFTER_SECONDS * 1000 + 100);
     expect(await server.countChunks("proj")).toBe(2);
   });
+
+  it("lists a module another connection added after the list was cached", async () => {
+    const server = new LanceDbStore(dir);
+    await server.ensureTable("proj");
+    await server.upsert("proj", [chunk("first")]);
+    expect(await server.listModules("proj")).toEqual(["core"]);
+
+    const backgroundSync = new LanceDbStore(dir);
+    await backgroundSync.upsert("proj", [{ ...chunk("second"), module: "watcher" }]);
+
+    await Bun.sleep(OTHER_PROCESS_WRITES_VISIBLE_AFTER_SECONDS * 1000 + 100);
+    expect(await server.listModules("proj")).toEqual(["core", "watcher"]);
+  });
 });
