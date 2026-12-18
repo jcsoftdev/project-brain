@@ -10,6 +10,7 @@ import {
   type FinishOutcome,
   type LifecycleDeps,
 } from "./worktree-lifecycle.js";
+import { BACKGROUND_LAUNCHER } from "./background-priority.js";
 
 const VALUE_FLAGS = new Set(["--base", "--branch"]);
 
@@ -29,7 +30,7 @@ function indexInBackground(root: string): string {
   const log = join(root, ".project-brain", "index.log");
   const fd = openSync(log, "a");
   try {
-    Bun.spawn(selfCommand(["sync", root]), {
+    Bun.spawn([...BACKGROUND_LAUNCHER, ...selfCommand(["sync", root])], {
       cwd: root,
       stdio: ["ignore", fd, fd],
       detached: true,

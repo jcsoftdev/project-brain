@@ -1,6 +1,7 @@
 import { watch as fsWatch } from "node:fs";
 import { runSync } from "./commands/sync.js";
 import { indexingInTurns } from "./commands/embed-lock.js";
+import { inBackground } from "./commands/background-priority.js";
 import { WATCHER_DEBOUNCE_MS, WATCHER_MAX_BATCH } from "./constants.js";
 import { isAlwaysIgnored } from "./indexer/always-ignore.js";
 import type { EmbeddingClient, VectorStore } from "./types.js";
@@ -239,8 +240,10 @@ export class FileWatcher {
     try {
       const { root, projectId, embeddingsFor, embedTurnsDataDir } = this.options;
       const client = embeddingsFor ? await embeddingsFor(projectId) : this.options.embeddings;
-      await indexingInTurns(embedTurnsDataDir, root, client, (embeddings) =>
-        runSync({ root, projectId, store: this.options.store, embeddings, changedFiles, graph: this.options.graph })
+      await inBackground(() =>
+        indexingInTurns(embedTurnsDataDir, root, client, (embeddings) =>
+          runSync({ root, projectId, store: this.options.store, embeddings, changedFiles, graph: this.options.graph })
+        )
       );
     } catch (err) {
       console.warn("[watcher] sync failed:", err);
