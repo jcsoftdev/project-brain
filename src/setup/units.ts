@@ -814,6 +814,23 @@ export function guidanceUnits(): SetupUnit[] {
         return { upsert: m.upsertCommitCheckHooks, remove: m.removeCommitCheckHooks };
       },
     }),
+
+    hookUnit({
+      id: "hooks:build-turn",
+      label: "Build turns",
+      description:
+        "heavy builds (cargo build/test/check/clippy/run, gradle, xcodebuild, swift build/test) take turns across every " +
+        "Claude Code session on this machine, so two never oversubscribe its cores; the hook prefixes the command with " +
+        "`project-brain build-turn`, which waits for the turn (in auto mode it asks the agent to resend with that prefix); " +
+        "local, nothing leaves the machine",
+      probe: "project-brain build-turn-hook",
+      strictOf: () => false,
+      defaultSelected: false,
+      load: async () => {
+        const m = await import("../hooks/claude-settings.js");
+        return { upsert: m.upsertBuildTurnHook, remove: m.removeBuildTurnHook };
+      },
+    }),
   ];
 }
 

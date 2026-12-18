@@ -604,6 +604,37 @@ export function removeBrowserRouteHook(existing: object | null): object {
   return { ...base, hooks };
 }
 
+const BUILD_TURN_HOOK_COMMAND = "project-brain build-turn-hook";
+
+export function upsertBuildTurnHook(existing: object | null): object {
+  const base: Record<string, unknown> =
+    existing !== null && typeof existing === "object" && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+
+  const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
+
+  addGroup(hooks, "PreToolUse", BUILD_TURN_HOOK_COMMAND, {
+    matcher: "Bash",
+    hooks: [{ type: "command", command: BUILD_TURN_HOOK_COMMAND, timeout: 5 }],
+  });
+
+  return { ...base, hooks };
+}
+
+export function removeBuildTurnHook(existing: object | null): object {
+  const base: Record<string, unknown> =
+    existing !== null && typeof existing === "object" && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+
+  const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
+
+  dropGroups(hooks, "PreToolUse", [BUILD_TURN_HOOK_COMMAND]);
+
+  return { ...base, hooks };
+}
+
 const COMMIT_CHECK_COMMAND = "project-brain commit-check";
 
 /**

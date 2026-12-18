@@ -667,6 +667,18 @@ project-brain setup --with=hooks:commit-check
 
 The test warning never blocks.
 
+#### Build turns
+
+Every build tool sizes itself to the whole machine, so two sessions that build at once oversubscribe every core and the desktop stalls. This opt-in `PreToolUse` hook on `Bash` makes heavy builds take turns across every Claude Code session on the machine. It acts on `cargo build`, `test`, `check`, `clippy`, `run`, `bench`, `nextest`, `doc` and `install`, on `gradle` and `gradlew`, on `xcodebuild`, and on `swift build` and `swift test`, wherever they appear in the command.
+
+The hook prefixes the command with `project-brain build-turn --pid $$; `. That command waits until no other live shell holds the turn (`~/.project-brain/build-turn.lock`), records the calling shell as the holder and exits, so the build runs in the agent's own shell, unchanged. The turn frees itself when that shell exits, and a holder that died is taken over. A waiting command prints one line naming the shell it waits for, and after 20 minutes it gives up and builds anyway. In auto mode, which refuses a command a hook rewrites, the hook denies the call and gives the prefix, so the agent sends it again with the prefix. Local, nothing leaves the machine.
+
+```bash
+project-brain setup --with=hooks:build-turn
+```
+
+**Opt out.** Deselect `hooks:build-turn` in `setup`.
+
 ### `init`
 
 Initialize a project. Detects the stack, writes a `CLAUDE.md` with MCP instructions, installs a git hook, scaffolds module stubs in `docs/modules/`, and indexes the project.

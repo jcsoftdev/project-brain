@@ -39,7 +39,7 @@ flowchart TD
 
   subgraph TOOLS["While the model works"]
     T1["MCP server: project-brain serve<br/>search_context · find_symbol · impact · ..."]
-    T2["PreToolUse guards<br/>style-guard · skill-gate · arch-guard · commit-check · browser-route"]
+    T2["PreToolUse guards<br/>style-guard · skill-gate · arch-guard · commit-check · browser-route · build-turn"]
     T3["Agent tool (delegation)"]
     T4["skill-listing agent.spawn<br/>suggest --agent --stdin<br/>picked skills prepended to the subagent prompt"]
   end
@@ -147,6 +147,7 @@ All four are written to `~/.project-brain/claude-plugins/` and registered in `~/
 | Architecture guard | Checks added imports against layer rules; with a token, asks Jev about `okf/` constraints | `project-brain arch-guard` hook; `~/.project-brain/architecture.json` or `<project>/.project-brain/architecture.json` | `hooks:arch-guard` | Untick; `"mode": "off"` in a config | on (warn) |
 | Commit check | On `git commit`, Jev triages the staged diff for risk and missing tests; local check for new comments | `project-brain commit-check` hook; `~/.project-brain/commit-check.json` for `"mode": "block"` | `hooks:commit-check` | Untick | on only if a token exists |
 | Browser route notice | First chrome-devtools call gets one line on which browser to use | `project-brain browser-route` hook | `hooks:browser-route` | Untick | on |
+| Build turns | Heavy builds (cargo, gradle, xcodebuild, swift) wait for one machine-wide turn, held by the agent's shell until it exits | `project-brain build-turn-hook` PreToolUse hook (matcher `Bash`); `project-brain build-turn --pid $$`; `~/.project-brain/build-turn.lock` | `hooks:build-turn` | Untick | off |
 | git post-commit | `sync --changed-only && conceptualize` in the background, output in `.project-brain/sync.log`. `conceptualize` writes each touched module's concept doc with the chosen backend (anthropic, claude-code or ollama); a missing backend (no credentials, no `claude` on PATH, logged out, model not pulled, Ollama unreachable, a timeout) skips the commit's modules with one line. An unknown `BRAIN_CONCEPT_PROVIDER` or a corrupt `concept.json` sends nothing, never falls back to anthropic. One run at a time per machine (`conceptualize.lock`): a rebase's burst of post-commit runs skips all but the first. Each module's diff is cut from the end to fit a 32k-token window; a reply without the five headings is never written | the repository's git `post-commit` hook, written by `init`; backend in `~/.project-brain/concept.json` or `BRAIN_CONCEPT_PROVIDER` | none (`init`); `conceptualize` itself: `feature:conceptualize`; backend: `config:concept-provider` | Remove the hook; untick `feature:conceptualize` (or `PROJECT_BRAIN_CONCEPTUALIZE=0`) to keep the sync and send nothing | on after `init`; backend anthropic |
 
 ### Ollama and the index

@@ -221,6 +221,9 @@ Commands:
                          added lines mostly didn't survive to HEAD, per git blame)
   health             Check system health and staleness
   search "<query>"   Search indexed context (used by hooks); prints compact results
+  build-turn --pid <shell pid>
+                     Wait for the machine-wide build turn, then hold it until that shell exits
+                       (prefixed to heavy builds by the opt-in hooks:build-turn unit)
   suggest --stdin    Skill/tool suggestion hook (UserPromptSubmit, global; works in any directory)
                        --agent   read a delegation (prompt, description, cwd) and print the skills it needs
                        --context read a prompt and hook-injected context pieces and print which the task needs
@@ -473,6 +476,16 @@ switch (command) {
   case "commit-check": {
     const { execute } = await import("./hooks/commit-check.js");
     await execute();
+    break;
+  }
+  case "build-turn-hook": {
+    const { execute } = await import("./hooks/build-turn.js");
+    await execute();
+    break;
+  }
+  case "build-turn": {
+    const { execute } = await import("./commands/build-turn.js");
+    await execute(args);
     break;
   }
   case "arch": {

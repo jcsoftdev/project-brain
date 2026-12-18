@@ -117,7 +117,7 @@ describe("index maintenance hook unit", () => {
 });
 
 describe("guidance units", () => {
-  it("declares every guidance unit selected by default except the report-contract rewrite, the skills gate and commit-check, which defaults on only with a token", async () => {
+  it("declares every guidance unit selected by default except the report-contract rewrite, the skills gate, build turns and commit-check, which defaults on only with a token", async () => {
     const { guidanceUnits } = await import("../../src/setup/units.js");
     const ids = guidanceUnits().map((u) => u.id).sort();
 
@@ -125,6 +125,7 @@ describe("guidance units", () => {
       "guidance:model-routing",
       "hooks:arch-guard",
       "hooks:browser-route",
+      "hooks:build-turn",
       "hooks:commit-check",
       "hooks:index-maintenance",
       "hooks:profile-sync",
@@ -138,7 +139,7 @@ describe("guidance units", () => {
       "hooks:worktree-sweep",
     ]);
     const optIn = guidanceUnits().filter((u) => !u.defaultSelected).map((u) => u.id);
-    expect(optIn).toEqual(["hooks:report-contract", "hooks:skill-gate", "hooks:commit-check"]);
+    expect(optIn).toEqual(["hooks:report-contract", "hooks:skill-gate", "hooks:commit-check", "hooks:build-turn"]);
   });
 
   it("report-contract hook goes absent -> current -> absent and keeps the routing guard beside it", async () => {
