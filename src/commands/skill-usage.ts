@@ -7,6 +7,7 @@ import { refreshSkillUsage, scanSkillUsage, skillUsagePath, type SkillUsage } fr
 export interface SkillUsageDeps {
   dataDir?: string;
   projectsRoot?: string;
+  now?: number;
   log?: (line: string) => void;
 }
 
@@ -33,11 +34,11 @@ export async function execute(args: string[], deps: SkillUsageDeps = {}): Promis
   const projectsRoot = deps.projectsRoot ?? join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
 
   if (!args.includes("--write")) {
-    const usage = await scanSkillUsage({ projectsRoot });
+    const usage = await scanSkillUsage({ projectsRoot, now: deps.now });
     for (const line of args.includes("--json") ? [JSON.stringify(usage, null, 2)] : render(usage)) log(line);
     return;
   }
-  const written = await refreshSkillUsage({ dataDir, projectsRoot, maxAgeMs: args.includes("--if-stale") ? undefined : 0 });
+  const written = await refreshSkillUsage({ dataDir, projectsRoot, now: deps.now, maxAgeMs: args.includes("--if-stale") ? undefined : 0 });
   // The listing mod runs this at every session start, which makes it the one
   // reliable recurring hook for capping the interactive Ollama's service log.
   await capLogFile(join(dataDir, INTERACTIVE_LOG_FILE)).catch(() => null);

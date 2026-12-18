@@ -122,7 +122,7 @@ describe("skill-usage command transcripts root", () => {
     process.env.CLAUDE_CONFIG_DIR = configDir;
     const out: string[] = [];
     try {
-      await execute([], { dataDir, log: (l) => out.push(l) });
+      await execute([], { dataDir, now: NOW, log: (l) => out.push(l) });
     } finally {
       if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = previous;
@@ -135,10 +135,10 @@ describe("skill-usage command", () => {
   it("is read-only without --write", async () => {
     await transcript("-repo/a.jsonl", [skillCall("t1", "brain-okf", 0)]);
     const out: string[] = [];
-    await execute([], { dataDir, projectsRoot: projects, log: (l) => out.push(l) });
+    await execute([], { dataDir, projectsRoot: projects, now: NOW, log: (l) => out.push(l) });
     expect(out.join("\n")).toContain("brain-okf");
     expect(await readSkillUsage(dataDir)).toBeNull();
-    await execute(["--write"], { dataDir, projectsRoot: projects, log: () => {} });
+    await execute(["--write"], { dataDir, projectsRoot: projects, now: NOW, log: () => {} });
     expect(await readSkillUsage(dataDir)).not.toBeNull();
   });
 });
