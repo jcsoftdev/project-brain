@@ -1,5 +1,5 @@
 import { closeSync, openSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   createWorktree,
   defaultDeps,
@@ -10,7 +10,7 @@ import {
   type FinishOutcome,
   type LifecycleDeps,
 } from "./worktree-lifecycle.js";
-import { BACKGROUND_LAUNCHER } from "./background-priority.js";
+import { backgroundSelfCommand } from "../env/self-command.js";
 
 const VALUE_FLAGS = new Set(["--base", "--branch"]);
 
@@ -21,16 +21,11 @@ export const BACKGROUND_INDEX_WAIT_MS = 2 * 60 * 60_000;
  * Starts the worktree's first sync detached, so `create` returns as soon as the checkout exists.
  * The sync embeds only what the seeded index lacks, taking turns batch by batch with any other indexing run.
  */
-function selfCommand(args: string[]): string[] {
-  const script = process.argv[1];
-  return /^bun(\.exe)?$/.test(basename(process.execPath)) && script ? [process.execPath, script, ...args] : [process.execPath, ...args];
-}
-
 function indexInBackground(root: string): string {
   const log = join(root, ".project-brain", "index.log");
   const fd = openSync(log, "a");
   try {
-    Bun.spawn([...BACKGROUND_LAUNCHER, ...selfCommand(["sync", root])], {
+    Bun.spawn(backgroundSelfCommand(["sync", root]), {
       cwd: root,
       stdio: ["ignore", fd, fd],
       detached: true,

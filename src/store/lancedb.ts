@@ -23,6 +23,8 @@ const SYMBOL_KINDS = new Set<SymbolKind>([
 
 const BYTES_PER_MB = 1024n * 1024n;
 
+export const OTHER_PROCESS_WRITES_VISIBLE_AFTER_SECONDS = 1;
+
 function positiveMb(raw: string | undefined, fallback: number): bigint {
   const mb = Number(raw);
   return BigInt(Number.isInteger(mb) && mb > 0 ? mb : fallback) * BYTES_PER_MB;
@@ -171,7 +173,10 @@ export class LanceDbStore implements VectorStore {
       // object: a positional 3rd argument is silently ignored.
       const { index, metadata } = resolveLanceCacheBytes();
       this.session = new lancedb.Session(index, metadata);
-      this.db = await lancedb.connect(this.dbPath, { session: this.session });
+      this.db = await lancedb.connect(this.dbPath, {
+        session: this.session,
+        readConsistencyInterval: OTHER_PROCESS_WRITES_VISIBLE_AFTER_SECONDS,
+      });
     }
     return this.db;
   }

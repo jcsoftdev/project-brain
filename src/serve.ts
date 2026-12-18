@@ -1,19 +1,8 @@
 import { join } from "node:path";
-import { FileWatcher } from "./watcher.js";
+import { FileWatcher, type WatcherOptions } from "./watcher.js";
 import { acquireWatchLock, type WatchLockHandle } from "./watcher-lock.js";
 import { WATCH_ELECTION_RETRY_MS } from "./constants.js";
-import type { EmbeddingClient, VectorStore } from "./types.js";
-import type { GraphStore } from "./graph/store.js";
-
-interface ServerDeps {
-  store: VectorStore;
-  embeddings: EmbeddingClient;
-  /** Per-project model resolver; forwarded so the watcher syncs with the table's own model. */
-  embeddingsFor?: (project: string) => Promise<EmbeddingClient>;
-  /** Shared structural graph owned by the server; forwarded to runSync. */
-  graph?: GraphStore;
-  embedTurnsDataDir?: string;
-}
+type WatcherOverrides = Pick<WatcherOptions, "syncBatch" | "watchFn">;
 
 interface ProjectConfig {
   projectId: string;
@@ -52,7 +41,7 @@ async function readProjectConfig(cwd: string): Promise<ProjectConfig | null> {
  */
 export async function maybeStartWatcher(
   cwd: string,
-  deps: ServerDeps
+  overrides: WatcherOverrides = {}
 ): Promise<FileWatcher | null> {
   const config = await readProjectConfig(cwd);
   if (!config) {
@@ -62,11 +51,7 @@ export async function maybeStartWatcher(
   const watcher = new FileWatcher({
     root: config.root ?? cwd,
     projectId: config.projectId,
-    store: deps.store,
-    embeddings: deps.embeddings,
-    embeddingsFor: deps.embeddingsFor,
-    graph: deps.graph,
-    embedTurnsDataDir: deps.embedTurnsDataDir,
+    ...overrides,
   });
 
   watcher.start();
@@ -81,7 +66,7 @@ export interface WatchElection {
   stop(): Promise<void>;
 }
 
-interface ElectionOptions extends ServerDeps {
+interface ElectionOptions extends WatcherOverrides {
   /** How often a loser re-checks whether the root has been freed. */
   retryMs?: number;
 }
@@ -106,9 +91,9 @@ interface ElectionOptions extends ServerDeps {
  */
 export async function startWatchElection(
   cwd: string,
-  opts: ElectionOptions
+  opts: ElectionOptions = {}
 ): Promise<WatchElection> {
-  const { retryMs = WATCH_ELECTION_RETRY_MS, ...deps } = opts;
+  const { retryMs = WATCH_ELECTION_RETRY_MS, ...overrides } = opts;
 
   let watcher: FileWatcher | null = null;
   let lock: WatchLockHandle | null = null;
@@ -129,7 +114,7 @@ export async function startWatchElection(
       return;
     }
     lock = held;
-    watcher = await maybeStartWatcher(cwd, deps);
+    watcher = await maybeStartWatcher(cwd, overrides);
     if (!watcher) {
       // No project to watch after all — do not sit on a root we cannot serve.
       lock = null;

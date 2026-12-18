@@ -2,34 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { VECTOR_DIM } from "../src/constants.js";
 import { WATCH_LOCK_FILE, acquireWatchLock } from "../src/watcher-lock.js";
 import { startWatchElection } from "../src/serve.js";
-import type { EmbeddingClient, VectorStore, SearchResult } from "../src/types.js";
-
-function makeStore(): VectorStore {
-  return {
-    ensureTable: async () => {},
-    upsert: async () => {},
-    search: async (): Promise<SearchResult[]> => [],
-    deleteBySource: async () => {},
-    listModules: async () => [],
-    getModuleChunks: async () => [],
-    countChunks: async () => 0,
-    optimize: async () => {},
-    batchReplace: async () => {},
-    buildIndexes: async () => {},
-    hybridSearch: async (): Promise<SearchResult[]> => [],
-    getChunkById: async () => null,
-    assertDim: async () => {},
-  } as unknown as VectorStore;
-}
-
-const embeddings: EmbeddingClient = {
-  dim: VECTOR_DIM,
-  embed: async (texts) => texts.map(() => new Array(VECTOR_DIM).fill(0.1)),
-  isAvailable: async () => true,
-};
 
 /**
  * Election, not serialisation.
@@ -57,7 +31,7 @@ describe("startWatchElection", () => {
   const lockPath = () => join(root, ".project-brain", WATCH_LOCK_FILE);
 
   it("watches when the root is free", async () => {
-    const handle = await startWatchElection(root, { store: makeStore(), embeddings });
+    const handle = await startWatchElection(root);
     try {
       expect(handle.watching).toBe(true);
       expect(JSON.parse(await readFile(lockPath(), "utf8")).pid).toBe(process.pid);
@@ -72,7 +46,7 @@ describe("startWatchElection", () => {
     const incumbent = await acquireWatchLock(root);
     expect(incumbent).not.toBeNull();
 
-    const handle = await startWatchElection(root, { store: makeStore(), embeddings });
+    const handle = await startWatchElection(root);
     try {
       expect(handle.watching).toBe(false);
     } finally {
@@ -87,11 +61,7 @@ describe("startWatchElection", () => {
     // elected server leaves the project unwatched until a human restarts
     // something.
     const incumbent = await acquireWatchLock(root);
-    const handle = await startWatchElection(root, {
-      store: makeStore(),
-      embeddings,
-      retryMs: 20,
-    });
+    const handle = await startWatchElection(root, { retryMs: 20 });
     try {
       expect(handle.watching).toBe(false);
 
@@ -105,7 +75,7 @@ describe("startWatchElection", () => {
   });
 
   it("frees the root on stop so another process can take it", async () => {
-    const handle = await startWatchElection(root, { store: makeStore(), embeddings });
+    const handle = await startWatchElection(root);
     expect(handle.watching).toBe(true);
 
     await handle.stop();
@@ -119,11 +89,7 @@ describe("startWatchElection", () => {
     // stop() runs on every shutdown path, including the losers'. It must not
     // assume a watcher exists, and must not release a lock it does not hold.
     const incumbent = await acquireWatchLock(root);
-    const handle = await startWatchElection(root, {
-      store: makeStore(),
-      embeddings,
-      retryMs: 20,
-    });
+    const handle = await startWatchElection(root, { retryMs: 20 });
 
     await handle.stop();
 
@@ -135,11 +101,7 @@ describe("startWatchElection", () => {
   it("stops retrying after stop()", async () => {
     // A leaked interval keeps the event loop alive and the process never exits.
     const incumbent = await acquireWatchLock(root);
-    const handle = await startWatchElection(root, {
-      store: makeStore(),
-      embeddings,
-      retryMs: 20,
-    });
+    const handle = await startWatchElection(root, { retryMs: 20 });
     await handle.stop();
 
     await incumbent!.release();

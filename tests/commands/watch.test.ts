@@ -4,6 +4,8 @@ import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { VECTOR_DIM, WATCHER_DEBOUNCE_MS } from "../../src/constants.js";
 import type { EmbeddingClient, VectorStore, Chunk, SearchResult } from "../../src/types.js";
+import type { SyncBatch } from "../../src/watcher.js";
+import { syncChangedFiles } from "../../src/commands/watch-sync.js";
 
 function makeMemoryStore(): VectorStore & { data: Map<string, Chunk[]> } {
   const data = new Map<string, Chunk[]>();
@@ -54,6 +56,14 @@ const mockEmbeddings: EmbeddingClient = {
   isAvailable: async () => true,
 };
 
+function syncInto(store: VectorStore, projectId: string): SyncBatch {
+  return async (changedFiles) => {
+    await syncChangedFiles({ root: tempDir, projectId, changedFiles }, { store, embeddings: mockEmbeddings });
+  };
+}
+
+let tempDir: string;
+
 /**
  * T-8.1: FileWatcher creates a watcher that can be started and stopped.
  * T-8.2: Watcher triggers sync callback on file change (debounced).
@@ -63,8 +73,6 @@ const mockEmbeddings: EmbeddingClient = {
  * is tested via its exported pure helper functions and interface contract.
  */
 describe("FileWatcher", () => {
-  let tempDir: string;
-
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "brain-watch-"));
     await mkdir(join(tempDir, ".project-brain"), { recursive: true });
@@ -82,26 +90,14 @@ describe("FileWatcher", () => {
 
     it("FileWatcher instance has start and stop methods", async () => {
       const { FileWatcher } = await import("../../src/watcher.js");
-      const store = makeMemoryStore();
-      const watcher = new FileWatcher({
-        root: tempDir,
-        projectId: "test",
-        store,
-        embeddings: mockEmbeddings,
-      });
+      const watcher = new FileWatcher({ root: tempDir, projectId: "test" });
       expect(typeof watcher.start).toBe("function");
       expect(typeof watcher.stop).toBe("function");
     });
 
     it("stop is safe to call before start", async () => {
       const { FileWatcher } = await import("../../src/watcher.js");
-      const store = makeMemoryStore();
-      const watcher = new FileWatcher({
-        root: tempDir,
-        projectId: "test",
-        store,
-        embeddings: mockEmbeddings,
-      });
+      const watcher = new FileWatcher({ root: tempDir, projectId: "test" });
       // Should not throw
       await expect(watcher.stop()).resolves.toBeUndefined();
     });
@@ -110,7 +106,6 @@ describe("FileWatcher", () => {
   describe("T-8.2: live watch wiring (injected watch factory)", () => {
     it("start() registers the watcher on the project root via injected factory", async () => {
       const { FileWatcher } = await import("../../src/watcher.js");
-      const store = makeMemoryStore();
 
       let watchedRoot: string | null = null;
       const fakeWatch = (root: string) => {
@@ -121,8 +116,6 @@ describe("FileWatcher", () => {
       const watcher = new FileWatcher({
         root: tempDir,
         projectId: "test",
-        store,
-        embeddings: mockEmbeddings,
         watchFn: fakeWatch,
       });
       watcher.start();
@@ -147,8 +140,7 @@ describe("FileWatcher", () => {
       const watcher = new FileWatcher({
         root: tempDir,
         projectId: "proj",
-        store,
-        embeddings: mockEmbeddings,
+        syncBatch: syncInto(store, "proj"),
         debounceMs: 20,
         watchFn: fakeWatch,
       });
@@ -179,8 +171,7 @@ describe("FileWatcher", () => {
       const watcher = new FileWatcher({
         root: tempDir,
         projectId: "drainproj",
-        store,
-        embeddings: mockEmbeddings,
+        syncBatch: syncInto(store, "drainproj"),
         debounceMs: 10,
         watchFn: fakeWatch,
       });

@@ -1,11 +1,8 @@
 import { watch as fsWatch } from "node:fs";
-import { runSync } from "./commands/sync.js";
-import { indexingInTurns } from "./commands/embed-lock.js";
-import { inBackground } from "./commands/background-priority.js";
+import { encodeChangedFiles, watchSyncArgs } from "./commands/watch-sync.js";
 import { WATCHER_DEBOUNCE_MS, WATCHER_MAX_BATCH } from "./constants.js";
+import { backgroundSelfCommand } from "./env/self-command.js";
 import { isAlwaysIgnored } from "./indexer/always-ignore.js";
-import type { EmbeddingClient, VectorStore } from "./types.js";
-import type { GraphStore } from "./graph/store.js";
 
 /** A started filesystem watch handle. */
 export interface WatchHandle {
@@ -24,6 +21,8 @@ export type WatchFn = (
   onEvent: (filename: string) => void
 ) => WatchHandle;
 
+export type SyncBatch = (changedFiles: string[]) => Promise<void>;
+
 /** Default: node:fs recursive watch (Bun has no Bun.watch). */
 const defaultWatchFn: WatchFn = (root, onEvent) => {
   const w = fsWatch(root, { recursive: true }, (_event, filename) => {
@@ -37,27 +36,23 @@ export interface WatcherOptions {
   root: string;
   /** Project identifier used as store namespace. */
   projectId: string;
-  /** Injected store. */
-  store: VectorStore;
-  /** Injected embedding client. */
-  embeddings: EmbeddingClient;
-  /**
-   * The client for the model this project's table was built with, resolved per
-   * sync. Without it a server whose default model has a different dim makes
-   * ensureTable drop the project's table on the next save.
-   */
-  embeddingsFor?: (project: string) => Promise<EmbeddingClient>;
   /** Debounce delay in milliseconds. Defaults to WATCHER_DEBOUNCE_MS. */
   debounceMs?: number;
   /** Filesystem watch factory. Defaults to node:fs recursive watch. */
   watchFn?: WatchFn;
-  /**
-   * Shared structural graph (owned by the MCP server). Forwarded to runSync so
-   * the watcher writes the SAME graph.db the server reads, instead of opening a
-   * second connection on the same WAL.
-   */
-  graph?: GraphStore;
-  embedTurnsDataDir?: string;
+  syncBatch?: SyncBatch;
+}
+
+function syncInBackgroundProcess(root: string, projectId: string): SyncBatch {
+  return async (changedFiles) => {
+    const child = Bun.spawn(backgroundSelfCommand(watchSyncArgs(root, projectId)), {
+      stdin: new Blob([encodeChangedFiles(changedFiles)]),
+      stdout: "ignore",
+      stderr: "inherit",
+    });
+    const exitCode = await child.exited;
+    if (exitCode !== 0) console.warn(`[watcher] background sync exited with ${exitCode}`);
+  };
 }
 
 /**
@@ -168,8 +163,7 @@ export function debounceSync(
  * incremental sync automatically.
  */
 export class FileWatcher {
-  private readonly options: Required<Omit<WatcherOptions, "graph" | "embeddingsFor" | "embedTurnsDataDir">> &
-    Pick<WatcherOptions, "graph" | "embeddingsFor" | "embedTurnsDataDir">;
+  private readonly options: Required<WatcherOptions>;
   private fsWatcher: WatchHandle | null = null;
   private readonly debounced: DebouncedSync;
 
@@ -178,6 +172,7 @@ export class FileWatcher {
       ...options,
       debounceMs: options.debounceMs ?? WATCHER_DEBOUNCE_MS,
       watchFn: options.watchFn ?? defaultWatchFn,
+      syncBatch: options.syncBatch ?? syncInBackgroundProcess(options.root, options.projectId),
     };
 
     this.debounced = debounceSync(
@@ -238,13 +233,7 @@ export class FileWatcher {
 
   private async handleChanges(changedFiles: string[]): Promise<void> {
     try {
-      const { root, projectId, embeddingsFor, embedTurnsDataDir } = this.options;
-      const client = embeddingsFor ? await embeddingsFor(projectId) : this.options.embeddings;
-      await inBackground(() =>
-        indexingInTurns(embedTurnsDataDir, root, client, (embeddings) =>
-          runSync({ root, projectId, store: this.options.store, embeddings, changedFiles, graph: this.options.graph })
-        )
-      );
+      await this.options.syncBatch(changedFiles);
     } catch (err) {
       console.warn("[watcher] sync failed:", err);
     }

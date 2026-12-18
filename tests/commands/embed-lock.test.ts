@@ -23,7 +23,7 @@ import { acquirePidFileLock } from "../../src/commands/sync-lock.js";
 import { liveEmbedHolder } from "../../src/llm/concept-provider.js";
 import { runSync, syncInTurns } from "../../src/commands/sync.js";
 import { handleSyncProject } from "../../src/tools/sync-project.js";
-import { FileWatcher, type WatchFn } from "../../src/watcher.js";
+import { syncChangedFiles } from "../../src/commands/watch-sync.js";
 import type { VectorStore } from "../../src/types.js";
 import type { EmbeddingClient } from "../../src/types.js";
 
@@ -706,7 +706,7 @@ describe("the MCP server's own indexing", () => {
     expect(heldDuringEmbed).toEqual([true]);
   });
 
-  it("the watcher embeds under the turn", async () => {
+  it("the watcher's background sync embeds under the turn", async () => {
     const root = mkdtempSync(join(tmpdir(), "brain-embed-turns-watch-"));
     writeFileSync(join(root, "a.md"), "# A\n\nalpha");
     const heldDuringEmbed: boolean[] = [];
@@ -719,26 +719,11 @@ describe("the MCP server's own indexing", () => {
       },
       isAvailable: async () => true,
     };
-    let emit: (filename: string) => void = () => {};
-    const watchFn: WatchFn = (_root, onEvent) => {
-      emit = onEvent;
-      return { close: () => {} };
-    };
-    const watcher = new FileWatcher({
-      root,
-      projectId: "demo",
-      store: memoryStore(),
-      embeddings: client,
-      debounceMs: 5,
-      watchFn,
-      embedTurnsDataDir: dataDir,
-    });
-
     try {
-      watcher.start();
-      emit("a.md");
-      await new Promise((r) => setTimeout(r, 50));
-      await watcher.stop();
+      await syncChangedFiles(
+        { root, projectId: "demo", changedFiles: ["a.md"] },
+        { store: memoryStore(), embeddings: client, embedTurnsDataDir: dataDir }
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

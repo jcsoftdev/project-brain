@@ -2,50 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { VECTOR_DIM } from "../src/constants.js";
-import type { EmbeddingClient, VectorStore, Chunk, SearchResult } from "../src/types.js";
-
-function makeMemoryStore(): VectorStore {
-  const data = new Map<string, Chunk[]>();
-  return {
-    ensureTable: async () => {},
-    upsert: async (project, chunks) => {
-      const existing = data.get(project) ?? [];
-      for (const chunk of chunks) {
-        const idx = existing.findIndex((c) => c.id === chunk.id);
-        if (idx >= 0) existing[idx] = chunk;
-        else existing.push(chunk);
-      }
-      data.set(project, existing);
-    },
-    search: async (): Promise<SearchResult[]> => [],
-    deleteBySource: async (project, source) => {
-      const existing = data.get(project) ?? [];
-      data.set(project, existing.filter((c) => c.source !== source));
-    },
-    listModules: async (project) => {
-      const chunks = data.get(project) ?? [];
-      return [...new Set(chunks.map((c) => c.module))].sort();
-    },
-    getModuleChunks: async (project, module) => {
-      const chunks = data.get(project) ?? [];
-      return chunks.filter((c) => c.module === module);
-    },
-    countChunks: async (project) => (data.get(project) ?? []).length,
-    optimize: async () => {},
-      batchReplace: async () => {},
-      buildIndexes: async () => {},
-      hybridSearch: async (): Promise<SearchResult[]> => [],
-      getChunkById: async () => null,
-      assertDim: async () => {},
-  };
-}
-
-const mockEmbeddings: EmbeddingClient = {
-  dim: VECTOR_DIM,
-  embed: async (texts) => texts.map(() => new Array(VECTOR_DIM).fill(0.1)),
-  isAvailable: async () => true,
-};
 
 /**
  * T-8.2: maybeStartWatcher helper
@@ -70,10 +26,7 @@ describe("maybeStartWatcher", () => {
   it("returns null when no .project-brain/project.json exists", async () => {
     const { maybeStartWatcher } = await import("../src/serve.js");
 
-    const result = await maybeStartWatcher(tempDir, {
-      store: makeMemoryStore(),
-      embeddings: mockEmbeddings,
-    });
+    const result = await maybeStartWatcher(tempDir);
 
     expect(result).toBeNull();
   });
@@ -83,10 +36,7 @@ describe("maybeStartWatcher", () => {
 
     await mkdir(join(tempDir, ".project-brain"), { recursive: true });
 
-    const result = await maybeStartWatcher(tempDir, {
-      store: makeMemoryStore(),
-      embeddings: mockEmbeddings,
-    });
+    const result = await maybeStartWatcher(tempDir);
 
     expect(result).toBeNull();
   });
@@ -97,10 +47,7 @@ describe("maybeStartWatcher", () => {
     await mkdir(join(tempDir, ".project-brain"), { recursive: true });
     await writeFile(join(tempDir, ".project-brain", "project.json"), "not-valid-json");
 
-    const result = await maybeStartWatcher(tempDir, {
-      store: makeMemoryStore(),
-      embeddings: mockEmbeddings,
-    });
+    const result = await maybeStartWatcher(tempDir);
 
     expect(result).toBeNull();
   });
@@ -114,10 +61,7 @@ describe("maybeStartWatcher", () => {
       JSON.stringify({ root: tempDir })
     );
 
-    const result = await maybeStartWatcher(tempDir, {
-      store: makeMemoryStore(),
-      embeddings: mockEmbeddings,
-    });
+    const result = await maybeStartWatcher(tempDir);
 
     expect(result).toBeNull();
   });
@@ -132,10 +76,7 @@ describe("maybeStartWatcher", () => {
       JSON.stringify({ projectId: "test-project", root: tempDir })
     );
 
-    const result = await maybeStartWatcher(tempDir, {
-      store: makeMemoryStore(),
-      embeddings: mockEmbeddings,
-    });
+    const result = await maybeStartWatcher(tempDir);
 
     expect(result).not.toBeNull();
     expect(result).toBeInstanceOf(FileWatcher);
@@ -153,10 +94,7 @@ describe("maybeStartWatcher", () => {
       JSON.stringify({ projectId: "start-test", root: tempDir })
     );
 
-    const result = await maybeStartWatcher(tempDir, {
-      store: makeMemoryStore(),
-      embeddings: mockEmbeddings,
-    });
+    const result = await maybeStartWatcher(tempDir);
 
     expect(result).not.toBeNull();
     expect(typeof result!.start).toBe("function");
