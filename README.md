@@ -129,7 +129,7 @@ See [`okf`](#okf--knowledge-bundles-the-why-not-the-what).
 |---|---|---|
 | *nothing* | running project-brain | Every channel ships a self-contained prebuilt binary with the runtime, WASM grammars and templates bundled in. No Bun, no Node — the `curl` installer does not even need one to *install* it. |
 | [Ollama](https://ollama.com) | semantic search only | `init` auto-pulls `qwen3-embedding:0.6b` (1024-dim, fast, code-capable), falling back to `nomic-embed-text` if it cannot. Pre-pull with `ollama pull qwen3-embedding:0.6b`. Everything structural works without it. |
-| [Bun](https://bun.sh) ≥ 1.3.14 | building from source only | Not needed for any install channel. |
+| [Bun](https://bun.sh) ≥ 1.5.0 | building from source only | Not needed for any install channel. |
 
 ## Install
 

@@ -164,7 +164,7 @@ describe("help on commands that change state", () => {
         cwd: CWD,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, HOME: home, BRAIN_DATA_DIR: join(home, "data") },
+        env: { ...process.env, HOME: home, BRAIN_DATA_DIR: join(home, "data"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
       });
       const out = await new Response(proc.stdout).text();
       expect(await proc.exited).toBe(0);

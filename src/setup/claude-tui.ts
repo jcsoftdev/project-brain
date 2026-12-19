@@ -6,41 +6,29 @@ import { writeFileAtomic } from "../atomic-write.js";
 import { isNewer } from "../notifier.js";
 import pluginJson from "../../templates/claude-tui/activity-pane/.claude-plugin/plugin.json" with { type: "text" };
 import hooksJson from "../../templates/claude-tui/activity-pane/hooks/hooks.json" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import registerTsx from "../../templates/claude-tui/activity-pane/hooks/register.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featAgents from "../../templates/claude-tui/activity-pane/hooks/feat-agents.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featBlocked from "../../templates/claude-tui/activity-pane/hooks/feat-blocked.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featCi from "../../templates/claude-tui/activity-pane/hooks/feat-ci.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featContext from "../../templates/claude-tui/activity-pane/hooks/feat-context.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featNotify from "../../templates/claude-tui/activity-pane/hooks/feat-notify.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featProgress from "../../templates/claude-tui/activity-pane/hooks/feat-progress.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featRunning from "../../templates/claude-tui/activity-pane/hooks/feat-running.tsx" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import featSavings from "../../templates/claude-tui/activity-pane/hooks/feat-savings.tsx" with { type: "text" };
 // @ts-expect-error TypeScript refuses a value import of a .d.ts; Bun's text attribute embeds it as a string.
 import typesDts from "../../templates/claude-tui/activity-pane/types/index.d.ts" with { type: "text" };
 import listingPluginJson from "../../templates/claude-tui/skill-listing/.claude-plugin/plugin.json" with { type: "text" };
 import listingHooksJson from "../../templates/claude-tui/skill-listing/hooks/hooks.json" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import listingRegisterTsx from "../../templates/claude-tui/skill-listing/hooks/register.tsx" with { type: "text" };
 // @ts-expect-error TypeScript refuses a value import of a .d.ts; Bun's text attribute embeds it as a string.
 import listingTypesDts from "../../templates/claude-tui/skill-listing/types/index.d.ts" with { type: "text" };
 import gatePluginJson from "../../templates/claude-tui/context-gate/.claude-plugin/plugin.json" with { type: "text" };
 import gateHooksJson from "../../templates/claude-tui/context-gate/hooks/hooks.json" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import gateRegisterTsx from "../../templates/claude-tui/context-gate/hooks/register.tsx" with { type: "text" };
 // @ts-expect-error TypeScript refuses a value import of a .d.ts; Bun's text attribute embeds it as a string.
 import gateTypesDts from "../../templates/claude-tui/context-gate/types/index.d.ts" with { type: "text" };
 import previewPluginJson from "../../templates/claude-tui/file-preview/.claude-plugin/plugin.json" with { type: "text" };
 import previewHooksJson from "../../templates/claude-tui/file-preview/hooks/hooks.json" with { type: "text" };
-// @ts-expect-error TypeScript resolves the .tsx as source (and wants --jsx); Bun's text attribute embeds it as a string.
 import previewRegisterTsx from "../../templates/claude-tui/file-preview/hooks/register.tsx" with { type: "text" };
 // @ts-expect-error TypeScript resolves the .ts as source (with no default export); Bun's text attribute embeds it as a string.
 import previewCoreTs from "../../templates/claude-tui/file-preview/hooks/core.ts" with { type: "text" };

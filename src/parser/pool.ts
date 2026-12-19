@@ -17,7 +17,7 @@ import type { ParseRequest, ParseResponse } from "./worker.js";
 // worker fails to resolve its own imports and structural extraction silently
 // yields zero symbols.
 //
-// The working combination (empirically verified against Bun 1.3.14, this
+// The working combination (empirically verified against Bun 1.5.0, this
 // project's `bun test` runner, and actual `bun build --compile` output) is:
 //
 //   1. Compile the worker as a SECOND entrypoint so Bun bundles its FULL

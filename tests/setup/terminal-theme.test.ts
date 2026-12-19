@@ -16,7 +16,6 @@ import {
   withoutTerminalTheme,
 } from "../../src/setup/terminal-theme.js";
 import { themeById } from "../../src/themes/index.js";
-// @ts-expect-error Bun's text attribute embeds the .tsx as a string.
 import registerTsx from "../../templates/claude-tui/activity-pane/hooks/register.tsx" with { type: "text" };
 
 let home: string;

@@ -1,5 +1,5 @@
 # ---- build ----
-FROM oven/bun:1.3.14-alpine AS build
+FROM oven/bun:1.5.0-alpine AS build
 WORKDIR /app
 
 COPY package.json ./

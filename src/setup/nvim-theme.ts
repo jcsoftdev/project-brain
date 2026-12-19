@@ -4,9 +4,7 @@ import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.js";
 import { neovimPaletteLua } from "../themes/neovim.js";
 import type { ThemeDefinition } from "../themes/types.js";
-// @ts-expect-error Bun's text attribute embeds the .lua as a string.
 import highlightsLua from "../../templates/nvim/lua/project-brain/highlights.lua" with { type: "text" };
-// @ts-expect-error Bun's text attribute embeds the .lua as a string.
 import themeSpecLua from "../../templates/nvim/lua/plugins/project-brain-theme.lua" with { type: "text" };
 
 /**
