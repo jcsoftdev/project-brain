@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
+import { readShell, type ShellToken, type ShellWord } from "./shell-lexer.js";
 
 export const COMMAND_START = String.raw`(?:^|[;&|({\n]|\$\()\s*`;
 export const ENV_ASSIGNMENTS = String.raw`(?:env\s+)?(?:\w+=\S*\s+)*`;
@@ -7,9 +8,6 @@ export const WRAPPERS = String.raw`(?:(?:timeout|nice|time|command|exec|caffeina
 const SEGMENT_END = /[;&|\n)]/;
 const CHANGE_DIRECTORY = new RegExp(`${COMMAND_START}cd\\s+(?<target>[^\\s;&|)]+)`, "dg");
 const SHELL_EXPANSION = /[$`*?]/;
-const FILE_DESCRIPTOR_COPY = /\d*[<>]&(?:\d+|-)/g;
-const REDIRECTION = /(?:&>>?|\d*(?:>>?|<(?!<)))\s*[^\s;&|()]*/g;
-const COMMENT = /(?<=^|\s)#[^\n]*/gm;
 
 const HERE_DOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|$)/g;
 const SINGLE_QUOTED = /'[^']*'/g;
@@ -40,7 +38,7 @@ function directoryChanges(command: string, code: string, position: number): stri
   });
 }
 
-export const needsShellExpansion = (text: string): boolean => SHELL_EXPANSION.test(text);
+const needsShellExpansion = (text: string): boolean => SHELL_EXPANSION.test(text);
 
 export function directoryAt(command: string, code: string, position: number, cwd: string): string {
   const literalTargets = directoryChanges(command, code, position).filter((target) => !needsShellExpansion(target));
@@ -48,26 +46,75 @@ export function directoryAt(command: string, code: string, position: number, cwd
 }
 
 export interface ShellCommand {
-  words: string[];
+  prefix: ShellWord[];
+  words: ShellWord[];
   directory: string | null;
 }
 
-const PROGRAM = new RegExp(`${COMMAND_START}${ENV_ASSIGNMENTS}${WRAPPERS}${ENV_ASSIGNMENTS}(?<program>[^\\s;&|()<>]+)`, "dg");
+const ASSIGNMENT = /^\w+\+?=/;
+const WRAPPER_PROGRAMS = new Set(["timeout", "nice", "time", "command", "exec", "caffeinate"]);
+const CONTROL_KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "!"]);
+const DIRECTORY_STACK_PROGRAMS = new Set(["pushd", "popd"]);
+const LONGEST_PATH = 4_096;
+const LOOKS_UP_PROGRAM = /^-\w*[vV]/;
 
-const unquoted = (word: string): string => word.replace(/(["'])(.*?)\1/gs, "$2");
+function splitPrefix(words: ShellWord[]): Pick<ShellCommand, "prefix" | "words"> {
+  let at = 0;
+  for (; at < words.length; at++) {
+    const { value, source } = words[at]!;
+    if (ASSIGNMENT.test(source) || value === "env") continue;
+    if (!WRAPPER_PROGRAMS.has(value)) break;
+    if (value === "command" && LOOKS_UP_PROGRAM.test(words[at + 1]?.value ?? "")) return { prefix: words, words: [] };
+    while (words[at + 1]?.value.startsWith("-")) at++;
+    if (/^\d/.test(words[at + 1]?.value ?? "")) at++;
+  }
+  return { prefix: words.slice(0, at), words: words.slice(at) };
+}
+
+function directoryAfter([program, target, ...rest]: ShellWord[], directory: string | null): string | null {
+  if (program === undefined) return directory;
+  if (DIRECTORY_STACK_PROGRAMS.has(program.value)) return null;
+  if (CONTROL_KEYWORDS.has(program.value)) return [target, ...rest].some((word) => word?.value === "cd") ? null : directory;
+  if (program.value !== "cd") return directory;
+  if (target === undefined) return homedir();
+  if (target.expands || /^(?:-|~[^/])/.test(target.value)) return null;
+  const path = target.value.replace(/^~(?=\/|$)/, homedir());
+  if (directory === null && !isAbsolute(path)) return null;
+  const destination = resolve(directory ?? "/", path);
+  return destination.length > LONGEST_PATH ? null : destination;
+}
+
+const isCaseStatement = ([first, second]: ShellWord[]): boolean =>
+  first?.source === "case" || (second?.source === "case" && CONTROL_KEYWORDS.has(first?.value ?? ""));
+
+function commandsIn(tokens: ShellToken[], start: string): ShellCommand[] {
+  const commands: ShellCommand[] = [];
+  const outerDirectories: (string | null)[] = [];
+  let directory: string | null = start;
+  let words: ShellWord[] = [];
+  let insideCondition = false;
+  for (const token of [...tokens, "end" as const]) {
+    if (typeof token !== "string") {
+      if (token.source === "[[") insideCondition = true;
+      if (token.source === "]]") insideCondition = false;
+      if (words.length > 0 || token.source !== "{") words.push(token);
+      continue;
+    }
+    if (insideCondition) continue;
+    if (isCaseStatement(words)) return [];
+    const command = splitPrefix(words);
+    if (command.words.length > 0) commands.push({ ...command, directory });
+    directory = directoryAfter(command.words, directory);
+    words = [];
+    if (token === "open") outerDirectories.push(directory);
+    if (token === "close") directory = outerDirectories.pop() ?? null;
+  }
+  return commands;
+}
 
 export function shellCommands(command: string, cwd: string): ShellCommand[] {
-  const code = withQuotedTextMasked(command).replace(COMMENT, blank).replace(FILE_DESCRIPTOR_COPY, blank).replace(REDIRECTION, blank);
-  return [...code.matchAll(PROGRAM)].map((match) => {
-    const [start, programEnd] = match.indices!.groups!.program!;
-    const segment = code.slice(start, programEnd) + segmentAfter(code, programEnd);
-    return {
-      words: [...segment.matchAll(/\S+/g)].map((word) =>
-        unquoted(command.slice(start + word.index, start + word.index + word[0].length)),
-      ),
-      directory: directoryChanges(command, code, match.index).some(needsShellExpansion)
-        ? null
-        : directoryAt(command, code, match.index, cwd),
-    };
-  });
+  const script = readShell(command);
+  return script === null ? [] : commandsIn(script.tokens, cwd);
 }
+
+export const shellComments = (command: string): string[] => readShell(command)?.comments ?? [];

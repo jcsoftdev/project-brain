@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildTurnOutput } from "../../src/hooks/build-turn.js";
-import { FULL_SUITE_MARK, scopedForm, scopedTestsOutput, SMALL_SUITE_TEST_FILES, systemProbe } from "../../src/hooks/scoped-tests.js";
+import { FULL_SUITE_MARK, scopedTestsOutput, SMALL_SUITE_TEST_FILES, systemProbe } from "../../src/hooks/scoped-tests.js";
 import { shellCommands } from "../../src/hooks/shell-command.js";
-import { wholeSuiteCandidates, type TestRun } from "../../src/hooks/test-runners.js";
+import { wholeSuiteCandidates } from "../../src/hooks/test-runners.js";
+import { scopedForm } from "../../src/hooks/test-suggestion.js";
 
 const candidates = (command: string) => wholeSuiteCandidates(shellCommands(command, "/w"));
 
@@ -25,7 +26,7 @@ describe("wholeSuiteCandidates", () => {
     ["npx vitest run --reporter dot", "vitest"],
     ["pnpm exec jest --ci", "jest"],
     ["./node_modules/.bin/jest", "jest"],
-    ["bunx playwright test --project=chromium", "playwright"],
+    ["bunx playwright test --workers=2", "playwright"],
     ["pytest -x -n 4", "pytest"],
     ["uv run pytest", "pytest"],
     ["python3 -m pytest -q", "pytest"],
@@ -38,6 +39,9 @@ describe("wholeSuiteCandidates", () => {
     ["time CI=1 bun test 2>&1 | tail -20", "bun"],
     ["bun run build && bun test", "bun"],
     ["bun test > out.log", "bun"],
+    ["(cd web && bun install) && bun test", "bun"],
+    ["[[ -d dist || $x =~ (a|jest) ]] && bun test", "bun"],
+    ["git commit -m \"fix: don't\"; bun test", "bun"],
   ])("reads %s as a whole %s run", (command, runner) => {
     const [run, ...others] = candidates(command);
     expect(run?.runner as string).toBe(runner);
@@ -90,6 +94,30 @@ describe("wholeSuiteCandidates", () => {
     "rg 'npm test' README.md",
     "ls # bun test",
     "unknown-runner test",
+    "command -v jest",
+    "jest --clearCache",
+    "jest --watch",
+    "vitest watch",
+    "vitest --watch",
+    "vitest run --config vitest.unit.config.ts",
+    "playwright test --project=smoke",
+    "npm test --dry-run",
+    "pytest -m smoke",
+    "./gradlew check -x test",
+    "./gradlew help --task test",
+    "./gradlew test --continuous",
+    "cargo test --doc",
+    "cargo test -- --ignored",
+    "grep -rn mocha\\|jest .",
+    "case $x in\n  jest|vitest) echo;;\nesac",
+    "runners=(jest vitest)",
+    "cat <<\\EOF > a.sh\nbun test\nEOF",
+    "cat <<'END-MSG'\nbun test\nEND-MSG",
+    "git commit -m \"fix: don't\" -m 'Body:\nnpm test\n'",
+    "git commit -m \"$(cat <<'EOF'\nfix: it's\n\nbun test\nEOF\n)\"",
+    "pushd web; bun test",
+    "echo $(bun test)",
+    "bun test 'unterminated",
   ])("lets %s through", (command) => {
     expect(candidates(command)).toEqual([]);
   });
@@ -107,42 +135,59 @@ describe("wholeSuiteCandidates", () => {
   });
 });
 
-describe("scopedForm", () => {
-  const run = (runner: TestRun["runner"], invocation: string, script: string | null = null): TestRun => ({
-    runner,
-    invocation,
-    script,
-    kind: "js",
-    directory: "/w",
-    paths: [],
-    everyPackage: false,
+describe("shellCommands", () => {
+  it("reads 20,000 unquoted lines in well under a second", () => {
+    const started = performance.now();
+    const commands = shellCommands(`${"cd a; echo test\n".repeat(20_000)}bun test`, "/w");
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(commands).toHaveLength(40_001);
   });
 
-  it.each<[TestRun, string[], string]>([
-    [run("cargo", "cargo"), ["core", "api"], "cargo test -p core -p api"],
-    [run("cargo", "cargo"), [], "cargo test -p <crate>"],
-    [run("nextest", "cargo"), ["core"], "cargo nextest run -p core"],
-    [run("gradle", "./gradlew"), ["app/ui"], "./gradlew :app:ui:test"],
-    [run("gradle", "./gradlew"), [], "./gradlew :<module>:test --tests '<TestClass>'"],
-    [run("xcodebuild", "xcodebuild"), ["FooTests"], "xcodebuild test <same options> -only-testing:<TestTarget>/FooTests"],
-    [run("swift", "swift"), ["FooTests", "BarTests"], "swift test --filter 'FooTests|BarTests'"],
-    [run("bun", "bun"), ["a.test.ts"], "bun test a.test.ts"],
-    [run("bun", "bun"), [], "bun test --changed"],
-    [run("vitest", "npx vitest"), [], "npx vitest run --changed"],
-    [run("jest", "npx jest"), [], "npx jest --onlyChanged"],
-    [run("playwright", "npx playwright"), [], "npx playwright test --only-changed"],
-    [run("go", "go"), ["./pkg/a"], "go test ./pkg/a"],
-    [run("pytest", "uv run pytest"), ["tests/test_a.py"], "uv run pytest tests/test_a.py"],
-    [run("script", "npm", "test"), ["a.test.ts"], "npm run test -- a.test.ts"],
-    [run("script", "pnpm", "test"), ["a.test.ts"], "pnpm run test a.test.ts"],
-    [run("workspace-script", "pnpm", "test"), ["@a/web", "@a/db"], "pnpm --filter @a/web --filter @a/db run test"],
-    [run("workspace-script", "pnpm", "test"), [], "pnpm --filter <package> run test"],
-    [run("workspace-script", "npm", "test"), ["web", "db"], "npm run test -w web -w db"],
-    [run("workspace-script", "yarn", "test"), ["web", "db"], "yarn workspace web run test && yarn workspace db run test"],
-    [run("workspace-script", "bun", "test"), ["web"], "bun run --filter web test"],
-    [run("turbo", "turbo"), [], "turbo run test --affected"],
-  ])("suggests for %o", (suite, targets, expected) => {
-    expect(scopedForm(suite, targets)).toBe(expected);
+  it("restores the directory after a subshell", () => {
+    expect(candidates("(cd web && bun install) && bun test")[0]?.directory).toBe("/w");
+  });
+});
+
+describe("scopedForm", () => {
+  const base = "abc123";
+
+  it.each<[string, string[], string]>([
+    ["cargo test --workspace --exclude slow", ["core", "api"], "cargo test -p core -p api"],
+    [
+      "cargo +nightly test --features x --manifest-path rust/Cargo.toml -- --nocapture",
+      ["core"],
+      "cargo +nightly test -p core --features x --manifest-path rust/Cargo.toml -- --nocapture",
+    ],
+    ["cargo test", [], "cargo test -p <crate>"],
+    ["cargo nextest run --no-fail-fast", ["core"], "cargo nextest run -p core --no-fail-fast"],
+    ["./gradlew clean testDebugUnitTest -x lint", [":app:ui"], "./gradlew :app:ui:testDebugUnitTest -x lint"],
+    ["./gradlew allTests", [], "./gradlew :<module>:allTests"],
+    ["./gradlew test", [], "./gradlew :<module>:test --tests '<TestClass>'"],
+    [
+      "xcodebuild -scheme App -destination 'platform=iOS Simulator,name=iPhone 17' test",
+      ["FooTests"],
+      "xcodebuild -scheme App -destination 'platform=iOS Simulator,name=iPhone 17' test -only-testing:<TestTarget>/FooTests",
+    ],
+    ["swift test --parallel", ["FooTests", "BarTests"], "swift test --filter 'FooTests|BarTests' --parallel"],
+    ["CI=1 bun --cwd web test --coverage", ["a.test.ts"], "CI=1 bun --cwd web test a.test.ts --coverage"],
+    ["bun test", [], "bun test --changed=abc123"],
+    ["npx vitest --coverage", [], "npx vitest run --changed=abc123 --coverage"],
+    ["npx jest", [], "npx jest --changedSince=abc123"],
+    ["npx playwright test", [], "npx playwright test --only-changed=abc123"],
+    ["go test -race ./...", ["./pkg/a"], "go test -race ./pkg/a"],
+    ["uv run pytest -q", ["tests/test_a.py"], "uv run pytest tests/test_a.py -q"],
+    ["pytest", [], "pytest <test file>"],
+    ["turbo run lint test", [], "turbo run lint test --filter='...[abc123]'"],
+  ])("suggests for %s with %j", (command, targets, expected) => {
+    const [run] = candidates(command);
+    if (run === undefined || run.runner === "script") throw new Error(command);
+    expect(scopedForm(run, { targets, base, hasModules: true })).toBe(expected);
+  });
+
+  it("asks for a file when no base commit is known", () => {
+    const [run] = candidates("bun test");
+    if (run === undefined || run.runner === "script") throw new Error("bun test");
+    expect(scopedForm(run, { targets: [], base: null, hasModules: false })).toBe("bun test <test file>");
   });
 });
 
@@ -169,9 +214,19 @@ describe("scopedTestsOutput", () => {
     return output?.hookSpecificOutput.permissionDecisionReason ?? null;
   };
 
+  const commitAll = async () => {
+    await git("add", ".");
+    await git("commit", "-qm", "work");
+  };
+  const suggestionFor = async (command: string) => {
+    const reason = await reasonFor(command);
+    return /Scoped: `(.*?)`(?: \(|$)/m.exec(reason ?? "")?.[1] ?? null;
+  };
+  const baseOf = async () => (await new Response(Bun.spawn(["git", "-C", root, "merge-base", "HEAD", "main"]).stdout).text()).slice(0, 12);
+
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "pb-scoped-tests-"));
-    await git("init", "-q");
+    await git("init", "-q", "-b", "main");
   });
   afterEach(() => rm(root, { recursive: true, force: true }));
 
@@ -219,6 +274,47 @@ describe("scopedTestsOutput", () => {
     expect(await reasonFor("cd crates/core && cargo test --workspace")).not.toBeNull();
     expect(await reasonFor("cd crates/core && cargo test")).toBeNull();
     expect(await reasonFor("cargo test -p core")).toBeNull();
+    expect(await suggestionFor("cd crates/core && cargo test --workspace --features x")).toBe("cd crates/core && cargo test -p core --features x");
+    expect(await reasonFor("cargo test --workspace --exclude api")).toBeNull();
+
+    await files({ "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\ndefault-members = ["crates/api"]\n' });
+    expect(await reasonFor("cargo test")).toBeNull();
+  });
+
+  it("names only crates of the workspace, and none when a changed crate may belong to it", async () => {
+    const tests = Object.fromEntries(Array.from({ length: SMALL_SUITE_TEST_FILES }, (_, i) => [`crates/core/src/m${i}.rs`, "#[test]\nfn works() {}\n"]));
+    await files({
+      "Cargo.toml": '[package]\nname = "app"\n[workspace]\nmembers = ["crates/*"]\nexclude = ["fuzz"]\n',
+      "crates/core/Cargo.toml": '[package]\nname = "core"\n',
+      "fuzz/Cargo.toml": '[package]\nname = "myfuzz"\n',
+      "tools/Cargo.toml": '[package]\nname = "tools"\n',
+      ...tests,
+    });
+    await commitAll();
+    await files({ "crates/core/src/m1.rs": "#[test]\nfn changed() {}\n", "fuzz/src/lib.rs": "" });
+    expect(await reasonFor("cargo test")).toBeNull();
+    expect(await suggestionFor("cargo test --workspace")).toBe("cargo test -p core");
+    await files({ "tools/src/lib.rs": "" });
+    expect(await suggestionFor("cargo test --workspace")).toBe("cargo test -p <crate>");
+  });
+
+  it("names the declared Gradle modules that changed, with the requested task", async () => {
+    const module = (path: string) => ({
+      [`${path}/build.gradle.kts`]: "",
+      ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`${path}/src/test/kotlin/F${i}Test.kt`, ""])),
+    });
+    await files({
+      "settings.gradle.kts": 'includeBuild("build-logic")\ninclude(":shared", ":feature:login")\n',
+      "build-logic/settings.gradle.kts": 'include(":convention")\n',
+      "build-logic/convention/build.gradle.kts": "",
+      ...module("shared"),
+      ...module("feature/login"),
+    });
+    await commitAll();
+    await files({ "feature/login/src/main/kotlin/A.kt": "", "build-logic/convention/src/P.kt": "" });
+    expect(await suggestionFor("./gradlew allTests")).toBe("./gradlew :feature:login:allTests");
+    await files({ "legacy/build.gradle": "", "legacy/src/B.kt": "" });
+    expect(await suggestionFor("./gradlew testDebugUnitTest")).toBe("./gradlew :<module>:testDebugUnitTest --tests '<TestClass>'");
   });
 
   it("names the changed packages that define the script at a JavaScript workspace root", async () => {
@@ -238,6 +334,68 @@ describe("scopedTestsOutput", () => {
     const reason = await reasonFor("pnpm -r test");
     expect(reason).toContain("pnpm --filter @a/web run test`");
     expect(await reasonFor("pnpm --filter @a/web run test")).toBeNull();
+    await files({ "examples/demo/package.json": '{"name":"demo","scripts":{"test":"vitest"}}', "examples/demo/a.ts": "" });
+    expect(await suggestionFor("pnpm test")).toBe("pnpm --filter @a/web run test");
+  });
+
+  it("asks for a test class in a Gradle project without modules", async () => {
+    await files({ ...suite(30, "src/test/kotlin", "Test.kt"), "settings.gradle.kts": 'rootProject.name = "solo"\n', "build.gradle.kts": "" });
+    await commitAll();
+    await files({ "src/main/kotlin/A.kt": "" });
+    expect(await suggestionFor("./gradlew test")).toBe("./gradlew test --tests '<TestClass>'");
+  });
+
+  it("names files when the root script runs the suite itself or the workspace file only holds settings", async () => {
+    await files({
+      ...suite(30, "packages/web/src"),
+      "packages/web/package.json": '{"name":"web"}',
+      "package.json": '{"workspaces":["packages/*"],"scripts":{"test":"bun test"}}',
+      "pnpm-workspace.yaml": "onlyBuiltDependencies: [esbuild]\n",
+    });
+    await commitAll();
+    await files({ "packages/web/src/t1.test.ts": "// changed" });
+    expect(await suggestionFor("npm test")).toBe("npm run test -- packages/web/src/t1.test.ts");
+    expect(await suggestionFor("pnpm test")).toBe("pnpm run test packages/web/src/t1.test.ts");
+    expect(await reasonFor("npm run test --workspaces")).toBeNull();
+  });
+
+  it.each<[string, string, string | null]>([
+    ["bun test tests && echo done", "npm test", "bun test tests/t1.test.ts"],
+    ["bun run build && bun test", "npm test", "npm run test -- tests/t1.test.ts"],
+    ["NODE_ENV=test vitest run --coverage", "timeout 60 pnpm test", "timeout 60 env NODE_ENV=test pnpm exec vitest run tests/t1.test.ts --coverage"],
+    ["vitest", "cd tests && yarn test --silent", "yarn run test tests/t1.test.ts --silent"],
+    ["npm run test:all", "npm test", "npm run test:all -- tests/t1.test.ts"],
+    ["bun test tests/t1.test.ts", "npm test", null],
+    ["vitest run --config unit.config.ts", "npm test", null],
+    ["bun test", "npm test -- --watch", null],
+    ["lerna run test", "npm test", null],
+  ])("reads the body %s behind %s", async (body, command, expected) => {
+    await files({ ...suite(30, "tests"), "package.json": JSON.stringify({ scripts: { test: body, "test:all": "bun test" } }) });
+    await commitAll();
+    await files({ "tests/t1.test.ts": "// changed" });
+    expect(await suggestionFor(command)).toBe(expected);
+  });
+
+  it("finds the changes committed on the branch and compares from where it left the default branch", async () => {
+    await files(suite(30, "tests"));
+    await commitAll();
+    await git("switch", "-qc", "feature");
+    await files(Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`tests/t${i}.test.ts`, "// changed"])));
+    await commitAll();
+    expect(await suggestionFor("bun test")).toBe(`bun test --changed=${await baseOf()}`);
+    await files(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`tests/t${i}.test.ts`, ""])));
+    expect(await suggestionFor("bun test")).toBe("bun test tests/t10.test.ts");
+    await git("branch", "-m", "main", "trunk");
+    expect(await suggestionFor("bun test")).toBe("bun test <test file>");
+  });
+
+  it("filters Swift tests only by classes the changed files declare", async () => {
+    await files({ ...suite(30, "Tests/AppTests", "Tests.swift"), "Package.swift": "" });
+    await commitAll();
+    await files({ "Tests/AppTests/ParserTests.swift": "final class ParserTests: XCTestCase {}" });
+    expect(await suggestionFor("swift test")).toBe("swift test --filter 'ParserTests'");
+    await files({ "Tests/AppTests/OtherTests.swift": "struct LexerTests {}" });
+    expect(await suggestionFor("swift test")).toBe("swift test --filter '<TestClass>'");
   });
 
   it("suggests the changed tests and the tests named after changed sources, relative to the directory", async () => {
@@ -245,13 +403,17 @@ describe("scopedTestsOutput", () => {
     await git("add", ".");
     await git("commit", "-qm", "start");
     await files({ "web/src/parser.ts": "export {};", "web/tests/new.test.ts": "", "web/tests/$(id).test.ts": "" });
-    expect(await reasonFor("cd web && bun test")).toContain("bun test --changed");
+    expect(await reasonFor("cd web && bun test")).toContain(`cd web && bun test --changed=${await baseOf()}`);
     await rm(join(root, "web/tests/$(id).test.ts"));
-    expect(await reasonFor("cd web && bun test")).toContain("bun test tests/new.test.ts tests/parser.test.ts`");
+    expect(await reasonFor("cd web && bun test")).toContain("`cd web && bun test tests/new.test.ts tests/parser.test.ts`");
   });
 
   it("settles with build turns: both hooks answer the first call, the resend with both changes runs", async () => {
-    await files({ "Cargo.toml": "[workspace]\n", ...Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`src/m${i}.rs`, "#[test]\nfn t() {}\n"])) });
+    await files({
+      "Cargo.toml": '[workspace]\nmembers = ["core"]\n',
+      "core/Cargo.toml": '[package]\nname = "core"\n',
+      ...Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`core/src/m${i}.rs`, "#[test]\nfn t() {}\n"])),
+    });
     await git("add", ".");
     const machine = { budget: 16, environmentJobs: undefined, configuredJobs: async () => 8 };
     const auto = { permission_mode: "auto" };

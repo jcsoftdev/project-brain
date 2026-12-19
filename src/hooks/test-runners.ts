@@ -1,5 +1,27 @@
 import { basename, dirname, resolve } from "node:path";
-import { needsShellExpansion, type ShellCommand } from "./shell-command.js";
+import type { ShellCommand } from "./shell-command.js";
+import type { ShellWord } from "./shell-lexer.js";
+import {
+  allFlags,
+  BUN,
+  CARGO,
+  flagValue,
+  GO,
+  GRADLE,
+  JEST,
+  LIBTEST,
+  nameSet,
+  NEXTEST,
+  PLAYWRIGHT,
+  PYTEST,
+  readOptions,
+  sourcesOf,
+  SWIFT,
+  TURBO,
+  VITEST,
+  XCODE,
+  type Flag,
+} from "./test-options.js";
 
 export type TestKind = "rust" | "jvm" | "swift" | "js" | "e2e" | "go" | "python";
 
@@ -15,252 +37,197 @@ export type Runner =
   | "playwright"
   | "go"
   | "pytest"
-  | "script"
   | "workspace-script"
   | "turbo";
 
-export interface TestRun {
-  runner: Runner;
-  kind: TestKind;
+interface Started {
+  prefix: string;
   invocation: string;
+  workingDirectory: string;
   directory: string;
   paths: string[];
+}
+
+export interface TestRun extends Started {
+  runner: Runner;
+  kind: TestKind;
+  beforeTargets: string[];
+  afterTargets: string[];
   everyPackage: boolean;
-  script: string | null;
+  excludedPackages: string[];
+  tasks: string[];
 }
 
-interface Options {
-  flags: string[];
-  positionals: string[];
-  values: Map<string, string>;
+export interface ScriptRun extends Started {
+  runner: "script";
+  manager: string;
+  script: string;
+  forwarded: ShellWord[];
+  everyMember: boolean;
 }
 
-interface RunnerFlags {
-  takesValue: ReadonlySet<string>;
-  narrows: ReadonlySet<string>;
-  narrowsAttached?: RegExp;
+interface Invocation {
+  program: string;
+  args: ShellWord[];
+  directory: string;
 }
 
-const flagSet = (names: string): ReadonlySet<string> => new Set(names.split(" "));
-
-const CARGO: RunnerFlags = {
-  takesValue: flagSet(
-    "--target --target-dir --features -F --jobs -j --profile --color --message-format --config -Z --exclude --manifest-path --lockfile-path --test-threads --retries --build-jobs --cargo-profile -P --failure-output --success-output --status-level --final-status-level --max-fail --tool-config-file --config-file",
-  ),
-  narrows: flagSet("-p --package --test --bin --example --bench -E --filterset --filter-expr --partition --no-run --help -h --version -V"),
-  narrowsAttached: /^-p./,
-};
-const LIBTEST: RunnerFlags = {
-  takesValue: flagSet("--test-threads --skip --format --color -Z --logfile"),
-  narrows: flagSet("--list --help -h"),
-};
-const GRADLE: RunnerFlags = {
-  takesValue: flagSet(
-    "-x --exclude-task -c -b --build-file --settings-file -I --init-script -g --gradle-user-home --max-workers --console --warning-mode",
-  ),
-  narrows: flagSet("--tests -p --project-dir --dry-run -m --help -h --stop --version --status"),
-};
-const XCODE: RunnerFlags = {
-  takesValue: flagSet(
-    "-scheme -project -workspace -destination -configuration -sdk -derivedDataPath -resultBundlePath -arch -target -jobs -xctestrun -toolchain -enableCodeCoverage -parallel-testing-enabled -parallel-testing-worker-count -maximum-parallel-testing-workers -clonedSourcePackagesDirPath -test-iterations -testLanguage -testRegion -skip-testing",
-  ),
-  narrows: flagSet("-only-testing -only-test-configuration -testPlan -list -showBuildSettings -help -version"),
-};
-const SWIFT: RunnerFlags = {
-  takesValue: flagSet(
-    "-c --configuration --package-path --scratch-path --build-path -j --jobs --num-workers --skip --xunit-output --triple --sdk -Xswiftc -Xcc -Xlinker --traits",
-  ),
-  narrows: flagSet("--filter --specifier -s --list-tests -l --help -h"),
-};
-const BUN: RunnerFlags = {
-  takesValue: flagSet(
-    "--timeout --rerun-each --retry --seed --coverage-reporter --coverage-dir --reporter --reporter-outfile --max-concurrency --path-ignore-patterns --preload -r --env-file --config -c --timings --cwd",
-  ),
-  narrows: flagSet("-t --test-name-pattern --changed --only --only-failures --shard --files-from --filter -F --help -h"),
-};
-const JS: RunnerFlags = {
-  takesValue: flagSet(
-    "--config -c --reporter --reporters --environment --env --pool --coverageDirectory --coverageReporters --maxWorkers --minWorkers --testTimeout --hookTimeout --mode --outputFile --retry --setupFilesAfterEnv --rootDir --maxConcurrency",
-  ),
-  narrows: flagSet(
-    "-t --testNamePattern --test-name-pattern --testPathPattern --testPathPatterns --changed --onlyChanged -o --changedSince --lastCommit --related --findRelatedTests --runTestsByPath --project --selectProjects --shard --dir --root -r --listTests --showConfig --mergeReports --help -h --version -v",
-  ),
-  narrowsAttached: /^-t./,
-};
-const PLAYWRIGHT: RunnerFlags = {
-  takesValue: flagSet(
-    "--config -c --workers -j --reporter --project --retries --timeout --output --trace --max-failures --repeat-each --grep-invert --tsconfig --global-timeout --browser --ui-host --ui-port",
-  ),
-  narrows: flagSet("-g --grep --only-changed --last-failed --shard --list --help -h"),
-  narrowsAttached: /^-g./,
-};
-const GO: RunnerFlags = {
-  takesValue: flagSet(
-    "-timeout -count -parallel -tags -coverprofile -covermode -coverpkg -cpu -cpuprofile -memprofile -o -p -mod -modfile -ldflags -gcflags -exec -shuffle -vet -C",
-  ),
-  narrows: flagSet("-run -bench -fuzz -list -c -h -help"),
-};
-const PYTEST: RunnerFlags = {
-  takesValue: flagSet(
-    "-c -n --numprocesses -o -p -W -m --cov-report --cov-config --maxfail --tb --junitxml --junit-xml --rootdir --confcutdir --timeout --durations --ignore --ignore-glob --deselect --log-level --dist --basetemp",
-  ),
-  narrows: flagSet(
-    "-k --lf --last-failed --testmon --picked --sw --stepwise --co --collect-only --pyargs --help -h --version -V --fixtures --markers",
-  ),
-  narrowsAttached: /^-k./,
-};
-const SCRIPT: RunnerFlags = {
-  takesValue: flagSet("--reporter --loglevel --config"),
-  narrows: flagSet(
-    "--filter -F --affected -p -w --workspace --prefix -C --dir --cwd -t --testNamePattern --test-name-pattern --testPathPattern --testPathPatterns --changed --onlyChanged -o --changedSince --related --findRelatedTests --runTestsByPath --grep -g --only-changed --project --shard --help -h",
-  ),
-};
-const TURBO: RunnerFlags = {
-  takesValue: flagSet("--concurrency --cache-dir --token --team --log-order --output-logs --env-mode"),
-  narrows: flagSet("--filter -F --affected --dry --dry-run --graph --cwd --help -h"),
-};
+type TestReading = Pick<TestRun, "runner" | "kind"> & Partial<Omit<TestRun, "prefix" | "invocation" | "workingDirectory">>;
+type ScriptReading = Omit<ScriptRun, "prefix" | "invocation" | "workingDirectory" | "directory" | "paths">;
+type Reading = TestReading | ScriptReading;
 
 const WHOLE_SUITE_SCRIPT = /^test(?::all)?$/;
 const GRADLE_SUITE_TASK = /^(?:test|check|allTests|test\w*UnitTest)$/;
 const GO_RECURSIVE = /(?:^|\/)\.\.\.$/;
+const WORKSPACE_WIDE_FLAGS = nameSet("--workspace --all --exclude");
 
-function readOptions(args: string[], { takesValue }: RunnerFlags): Options {
-  const options: Options = { flags: [], positionals: [], values: new Map() };
-  for (let at = 0; at < args.length; at++) {
-    const word = args[at]!;
-    if (word === "--") continue;
-    if (!word.startsWith("-") || word === "-") {
-      options.positionals.push(word);
-      continue;
-    }
-    const [name = word, attached] = word.split(/[=:](.*)/s);
-    options.flags.push(name);
-    if (attached === undefined && takesValue.has(name)) options.values.set(name, args[++at] ?? "");
-    else if (attached !== undefined) options.values.set(name, attached);
-  }
-  return options;
+const valuesOf = (words: ShellWord[]): string[] => words.map(({ value }) => value);
+
+function splitAtDoubleDash(words: ShellWord[]): [own: ShellWord[], forwarded: ShellWord[]] {
+  const at = words.findIndex(({ value }) => value === "--");
+  return at === -1 ? [words, []] : [words.slice(0, at), words.slice(at + 1)];
 }
-
-const isNarrowed = ({ flags }: Options, { narrows, narrowsAttached }: RunnerFlags): boolean =>
-  flags.some((flag) => narrows.has(flag) || narrowsAttached?.test(flag));
-
-interface Invocation {
-  args: string[];
-  directory: string;
-}
-
-type Reading = Partial<Pick<TestRun, "directory" | "paths" | "everyPackage" | "script">> & Pick<TestRun, "runner" | "kind">;
-
-const wholeUnless = (narrowed: boolean, reading: Reading): Reading | null => (narrowed ? null : reading);
 
 function readCargo({ args, directory }: Invocation): Reading | null {
-  const withoutToolchain = args[0]?.startsWith("+") ? args.slice(1) : args;
-  const forwardedAt = withoutToolchain.indexOf("--");
-  const own = readOptions(forwardedAt === -1 ? withoutToolchain : withoutToolchain.slice(0, forwardedAt), CARGO);
-  const forwarded = readOptions(forwardedAt === -1 ? [] : withoutToolchain.slice(forwardedAt + 1), LIBTEST);
-  const [subcommand = "", ...rest] = own.positionals;
-  const isNextest = subcommand === "nextest" && /^r(?:un)?$/.test(rest[0] ?? "");
-  if (!isNextest && !/^t(?:est)?$/.test(subcommand)) return null;
-  const testNames = [...(isNextest ? rest.slice(1) : rest), ...forwarded.positionals];
-  const manifest = own.values.get("--manifest-path");
-  return wholeUnless(testNames.length > 0 || isNarrowed(own, CARGO) || isNarrowed(forwarded, LIBTEST), {
+  const toolchain = args[0]?.value.startsWith("+") ? args.slice(0, 1) : [];
+  const [own, forwarded] = splitAtDoubleDash(args.slice(toolchain.length));
+  const isNextest = own.some(({ value }) => value === "nextest");
+  const options = readOptions(own, isNextest ? NEXTEST : CARGO);
+  const harness = readOptions(forwarded, LIBTEST);
+  if (options === null || harness === null || harness.positionals.length > 0) return null;
+  if (!/^(?:t|test|nextest (?:r|run))$/.test(valuesOf(options.positionals).join(" "))) return null;
+  const manifest = flagValue(options, "--manifest-path");
+  const flags = allFlags(options);
+  const scoped = (from: Flag[]): string[] => sourcesOf(from.filter(({ name }) => !WORKSPACE_WIDE_FLAGS.has(name)));
+  return {
     runner: isNextest ? "nextest" : "cargo",
     kind: "rust",
     directory: manifest === undefined ? directory : dirname(resolve(directory, manifest)),
-    everyPackage: own.flags.some((flag) => flag === "--workspace" || flag === "--all"),
-  });
+    everyPackage: flags.some(({ name }) => name === "--workspace" || name === "--all"),
+    excludedPackages: flags.flatMap(({ name, value }) => (name === "--exclude" && value !== null ? [value] : [])),
+    beforeTargets: [...sourcesOf(toolchain), ...scoped(options.leading), ...sourcesOf(options.positionals)],
+    afterTargets: [...scoped(options.trailing), ...(forwarded.length > 0 ? ["--", ...sourcesOf(forwarded)] : [])],
+  };
 }
 
 function readGradle({ args }: Invocation): Reading | null {
   const options = readOptions(args, GRADLE);
-  return wholeUnless(isNarrowed(options, GRADLE) || !options.positionals.some((task) => GRADLE_SUITE_TASK.test(task)), {
-    runner: "gradle",
-    kind: "jvm",
-  });
+  if (options === null) return null;
+  const flags = allFlags(options);
+  const tasks = valuesOf(options.positionals).filter((task) => GRADLE_SUITE_TASK.test(task));
+  const excludesTests = flags.some(({ name, value }) => /^(?:-x|--exclude-task)$/.test(name) && /test|check/i.test(value ?? ""));
+  return tasks.length === 0 || excludesTests ? null : { runner: "gradle", kind: "jvm", tasks, afterTargets: sourcesOf(flags) };
 }
 
 function readXcodebuild({ args }: Invocation): Reading | null {
   const options = readOptions(args, XCODE);
-  const runsTests = options.positionals.some((action) => /^test(?:-without-building)?$/.test(action));
-  return wholeUnless(!runsTests || isNarrowed(options, XCODE), { runner: "xcodebuild", kind: "swift" });
+  const runsTests = options?.positionals.some(({ value }) => /^test(?:-without-building)?$/.test(value));
+  return runsTests ? { runner: "xcodebuild", kind: "swift", beforeTargets: sourcesOf(args) } : null;
 }
 
 function readSwift({ args, directory }: Invocation): Reading | null {
-  const options = readOptions(args.slice(1), SWIFT);
-  return wholeUnless(args[0] !== "test" || options.positionals.length > 0 || isNarrowed(options, SWIFT), {
+  const options = readOptions(args, SWIFT);
+  if (options === null || valuesOf(options.positionals).join(" ") !== "test") return null;
+  return {
     runner: "swift",
     kind: "swift",
-    directory: resolve(directory, options.values.get("--package-path") ?? "."),
-  });
+    directory: resolve(directory, flagValue(options, "--package-path") ?? "."),
+    beforeTargets: ["test"],
+    afterTargets: sourcesOf(allFlags(options)),
+  };
 }
 
-function readScript(options: Options, words: string[]): Reading | null {
-  const [script = "", ...paths] = words;
-  return wholeUnless(!WHOLE_SUITE_SCRIPT.test(script) || isNarrowed(options, SCRIPT), {
-    runner: "script",
-    kind: "js",
-    paths,
-    script,
-  });
-}
+const PACKAGE_SCRIPT_VERBS = nameSet("run run-script");
+const COSMETIC_SCRIPT_FLAGS = nameSet("--silent -s --if-present --ignore-scripts");
+const EVERY_MEMBER_FLAGS = nameSet("-r --recursive --workspaces -ws");
+const TEST_SHORTHAND = /^(?:t|tst)$/;
 
-function readPackageManager({ args }: Invocation): Reading | null {
-  const options = readOptions(args, SCRIPT);
-  const [first = "", ...rest] = options.positionals;
-  if (first === "run" || first === "run-script") return readScript(options, rest);
-  return readScript(options, [first === "t" || first === "tst" ? "test" : first, ...rest]);
+function readPackageManager({ program, args }: Invocation): Reading | null {
+  const at = args.findIndex(({ value }) => !value.startsWith("-") && !PACKAGE_SCRIPT_VERBS.has(value));
+  if (at === -1) return null;
+  const [inner, afterDash] = splitAtDoubleDash(args.slice(at + 1));
+  const isNpm = program === "npm";
+  const ownWords = [...args.slice(0, at), ...(isNpm ? inner.filter(({ value }) => value.startsWith("-")) : [])];
+  const ownFlags = valuesOf(ownWords).filter((word) => !PACKAGE_SCRIPT_VERBS.has(word));
+  const everyMember = ownFlags.some((flag) => EVERY_MEMBER_FLAGS.has(flag));
+  const isUnderstood = ownFlags.every((flag) => EVERY_MEMBER_FLAGS.has(flag) || COSMETIC_SCRIPT_FLAGS.has(flag));
+  const named = args[at]!.value;
+  const hasVerb = args.slice(0, at).some(({ value }) => PACKAGE_SCRIPT_VERBS.has(value));
+  const script = !hasVerb && TEST_SHORTHAND.test(named) ? "test" : named;
+  const forwarded = [...(isNpm ? inner.filter(({ value }) => !value.startsWith("-")) : inner), ...afterDash];
+  if (!isUnderstood || !WHOLE_SUITE_SCRIPT.test(script) || (everyMember && forwarded.length > 0)) return null;
+  return { runner: "script", manager: program, script, forwarded, everyMember };
 }
 
 function readBun(invocation: Invocation): Reading | null {
+  if (invocation.args.find(({ value }) => !value.startsWith("-"))?.value === "run") return readPackageManager(invocation);
   const options = readOptions(invocation.args, BUN);
-  const [first, ...paths] = options.positionals;
-  if (first === "run") return readPackageManager(invocation);
-  return wholeUnless(first !== "test" || isNarrowed(options, BUN), {
+  const [command, ...paths] = options?.positionals ?? [];
+  if (options === null || command?.value !== "test") return null;
+  return {
     runner: "bun",
     kind: "js",
-    paths,
-    directory: resolve(invocation.directory, options.values.get("--cwd") ?? "."),
-  });
+    paths: valuesOf(paths),
+    directory: resolve(invocation.directory, flagValue(options, "--cwd") ?? "."),
+    beforeTargets: [...sourcesOf(options.leading), "test"],
+    afterTargets: sourcesOf(options.trailing),
+  };
 }
 
 function readVitest({ args }: Invocation): Reading | null {
-  const options = readOptions(args, JS);
-  const [mode = "", ...rest] = options.positionals;
-  const isRun = /^(?:run|watch|dev)$/.test(mode);
-  const isOtherMode = /^(?:list|bench|related|init|typecheck)$/.test(mode);
-  return wholeUnless(isOtherMode || isNarrowed(options, JS), { runner: "vitest", kind: "js", paths: isRun ? rest : options.positionals });
+  const options = readOptions(args, VITEST);
+  if (options === null) return null;
+  const words = valuesOf(options.positionals);
+  if (/^(?:watch|dev|list|bench|related|init|typecheck|complete)$/.test(words[0] ?? "")) return null;
+  return {
+    runner: "vitest",
+    kind: "js",
+    paths: words[0] === "run" ? words.slice(1) : words,
+    beforeTargets: ["run"],
+    afterTargets: sourcesOf(allFlags(options)),
+  };
 }
 
 function readJest({ args }: Invocation): Reading | null {
-  const options = readOptions(args, JS);
-  return wholeUnless(isNarrowed(options, JS), { runner: "jest", kind: "js", paths: options.positionals });
+  const options = readOptions(args, JEST);
+  return options && { runner: "jest", kind: "js", paths: valuesOf(options.positionals), afterTargets: sourcesOf(allFlags(options)) };
 }
 
 function readPlaywright({ args }: Invocation): Reading | null {
   const options = readOptions(args, PLAYWRIGHT);
-  const [mode, ...paths] = options.positionals;
-  return wholeUnless(mode !== "test" || isNarrowed(options, PLAYWRIGHT), { runner: "playwright", kind: "e2e", paths });
+  const [command, ...paths] = options?.positionals ?? [];
+  if (options === null || command?.value !== "test") return null;
+  return { runner: "playwright", kind: "e2e", paths: valuesOf(paths), beforeTargets: ["test"], afterTargets: sourcesOf(allFlags(options)) };
 }
 
 function readGo({ args, directory }: Invocation): Reading | null {
-  const options = readOptions(args.slice(1).map((word) => word.replace(/^--(?=\w)/, "-")), GO);
-  const trees = options.positionals.filter((pattern) => GO_RECURSIVE.test(pattern)).map((pattern) => pattern.replace(GO_RECURSIVE, "") || ".");
-  return wholeUnless(args[0] !== "test" || trees.length === 0 || isNarrowed(options, GO), {
+  const options = readOptions(
+    args.map((word) => ({ ...word, value: word.value.replace(/^--(?=\w)/, "-") })),
+    GO,
+  );
+  const [command, ...patterns] = valuesOf(options?.positionals ?? []);
+  const trees = patterns.filter((pattern) => GO_RECURSIVE.test(pattern)).map((pattern) => pattern.replace(GO_RECURSIVE, "") || ".");
+  if (options === null || command !== "test" || trees.length === 0) return null;
+  return {
     runner: "go",
     kind: "go",
     paths: trees,
-    directory: resolve(directory, options.values.get("-C") ?? "."),
-  });
+    directory: resolve(directory, flagValue(options, "-C") ?? "."),
+    beforeTargets: ["test", ...sourcesOf(allFlags(options))],
+  };
 }
 
 function readPytest({ args }: Invocation): Reading | null {
   const options = readOptions(args, PYTEST);
-  return wholeUnless(isNarrowed(options, PYTEST), { runner: "pytest", kind: "python", paths: options.positionals });
+  return options && { runner: "pytest", kind: "python", paths: valuesOf(options.positionals), afterTargets: sourcesOf(allFlags(options)) };
 }
 
 function readTurbo({ args }: Invocation): Reading | null {
   const options = readOptions(args, TURBO);
-  return wholeUnless(!options.positionals.includes("test") || isNarrowed(options, TURBO), { runner: "turbo", kind: "js" });
+  if (options === null) return null;
+  const [first, ...rest] = valuesOf(options.positionals);
+  const tasks = first === "run" ? rest : valuesOf(options.positionals);
+  return tasks.includes("test") ? { runner: "turbo", kind: "js", tasks, beforeTargets: ["run", ...tasks], afterTargets: sourcesOf(allFlags(options)) } : null;
 }
 
 const READERS: Record<string, (invocation: Invocation) => Reading | null> = {
@@ -285,44 +252,50 @@ const READERS: Record<string, (invocation: Invocation) => Reading | null> = {
 const PACKAGE_RUNNER = /^(?:npx|bunx|pnpx)$/;
 const PYTHON = /^python[\d.]*$/;
 const LAUNCHER_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
-  npm: flagSet("exec x"),
-  pnpm: flagSet("exec dlx"),
-  yarn: flagSet("exec dlx"),
-  bun: flagSet("x"),
-  uv: flagSet("run"),
-  poetry: flagSet("run"),
-  pipenv: flagSet("run"),
+  npm: nameSet("exec x"),
+  pnpm: nameSet("exec dlx"),
+  yarn: nameSet("exec dlx"),
+  bun: nameSet("x"),
+  uv: nameSet("run"),
+  poetry: nameSet("run"),
+  pipenv: nameSet("run"),
 };
-const BINARY_SHORTHAND = /^(?:vitest|jest|playwright|turbo)$/;
+export const PACKAGE_BINARY = /^(?:vitest|jest|playwright|turbo)$/;
 
-const withoutLeadingFlags = (words: string[]): string[] => {
-  const start = words.findIndex((word) => !word.startsWith("-"));
-  return start === -1 ? [] : words.slice(start);
-};
-
-function launched([program = "", ...args]: string[]): string[] | null {
-  const name = basename(program);
-  const [first = ""] = args;
-  if (PACKAGE_RUNNER.test(name)) return withoutLeadingFlags(args);
-  if (PYTHON.test(name)) return first === "-m" ? args.slice(1) : null;
-  if (LAUNCHER_SUBCOMMANDS[name]?.has(first)) return withoutLeadingFlags(args.slice(1));
-  if ((name === "pnpm" || name === "yarn") && BINARY_SHORTHAND.test(first)) return args;
-  return null;
+function launcherLength(words: ShellWord[]): number {
+  const name = basename(words[0]?.value ?? "");
+  const first = words[1]?.value ?? "";
+  const skippingFlags = (from: number): number => {
+    const length = words.slice(from).findIndex(({ value }) => !value.startsWith("-"));
+    return length === -1 ? words.length : from + length;
+  };
+  if (PACKAGE_RUNNER.test(name)) return skippingFlags(1);
+  if (PYTHON.test(name)) return first === "-m" ? 2 : 0;
+  if (name === "yarn" && first === "run") return PACKAGE_BINARY.test(words[2]?.value ?? "") ? 2 : 0;
+  if (LAUNCHER_SUBCOMMANDS[name]?.has(first)) return skippingFlags(2);
+  return (name === "pnpm" || name === "yarn") && PACKAGE_BINARY.test(first) ? 1 : 0;
 }
 
-function unwrapped(words: string[]): string[] {
-  const inner = launched(words);
-  return inner === null ? words : unwrapped(inner);
+function programIndex(words: ShellWord[]): number {
+  const length = launcherLength(words);
+  return length === 0 ? 0 : length + programIndex(words.slice(length));
 }
 
-export function wholeSuiteCandidates(commands: ShellCommand[]): TestRun[] {
-  return commands.flatMap(({ words, directory }): TestRun[] => {
-    const [program = "", ...args] = unwrapped(words);
-    const name = basename(program);
-    const read = Object.hasOwn(READERS, name) ? READERS[name] : undefined;
-    if (!read || directory === null || args.some(needsShellExpansion)) return [];
-    const text = words.slice(0, words.length - args.length).join(" ");
-    const reading = read({ args, directory });
-    return reading ? [{ invocation: text, directory, paths: [], everyPackage: false, script: null, ...reading }] : [];
+export function wholeSuiteCandidates(commands: ShellCommand[]): (TestRun | ScriptRun)[] {
+  return commands.flatMap(({ prefix, words, directory }): (TestRun | ScriptRun)[] => {
+    if (directory === null || words.some(({ expands }) => expands)) return [];
+    const at = programIndex(words);
+    const program = basename(words[at]?.value ?? "");
+    const reading = Object.hasOwn(READERS, program) ? READERS[program]!({ program, args: words.slice(at + 1), directory }) : null;
+    if (reading === null) return [];
+    const started: Started = {
+      prefix: sourcesOf(prefix).join(" "),
+      invocation: sourcesOf(words.slice(0, at + 1)).join(" "),
+      workingDirectory: directory,
+      directory,
+      paths: [],
+    };
+    if (reading.runner === "script") return [{ ...started, ...reading }];
+    return [{ ...started, beforeTargets: [], afterTargets: [], everyPackage: false, excludedPackages: [], tasks: [], ...reading }];
   });
 }
