@@ -1006,7 +1006,7 @@ export function otherUnits(): SetupUnit[] {
         const { removeJevEnvHooks } = await import("../hooks/claude-settings.js");
         if (settingsHaveCommand(settings, "project-brain jev-env")) {
           console.log(
-            "Jev reranker removed. Running Claude Code sessions keep TYPESAFE_API_KEY until they restart."
+            "Jev reranker removed. Claude Code sessions started by an older version keep TYPESAFE_API_KEY until they restart."
           );
         }
         await Bun.write(

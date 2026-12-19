@@ -69,8 +69,27 @@ export async function writeRerankerToken(dataDir: string, token: string): Promis
   await chmod(path, 0o600);
 }
 
-/** Delete the token file. A no-op (never throws) when it does not exist. */
+export function tokenExportPath(dataDir: string = DATA_DIR): string {
+  return join(dataDir, "typesafe-env.sh");
+}
+
+export async function writeTokenExport(script: string, dataDir: string = DATA_DIR): Promise<void> {
+  const { mkdir, rename, rm, writeFile } = await import("node:fs/promises");
+  const path = tokenExportPath(dataDir);
+  const pending = `${path}.${process.pid}.tmp`;
+  await mkdir(dataDir, { recursive: true });
+  try {
+    await writeFile(pending, script, { mode: 0o600, flag: "wx" });
+    await rename(pending, path);
+  } catch (error) {
+    await rm(pending, { force: true });
+    throw error;
+  }
+}
+
+/** Delete the token files. A no-op (never throws) when they do not exist. */
 export async function removeRerankerToken(dataDir: string): Promise<void> {
   const { rm } = await import("node:fs/promises");
   await rm(rerankerTokenPath(dataDir), { force: true });
+  await rm(tokenExportPath(dataDir), { force: true });
 }

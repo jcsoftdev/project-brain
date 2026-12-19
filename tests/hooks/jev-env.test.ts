@@ -1,16 +1,20 @@
 import { describe, it, expect, afterEach, beforeEach } from "bun:test";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportJevEnv, type JevEnvContext } from "../../src/hooks/jev-env.js";
+import { execute, exportJevEnv, type JevEnvContext } from "../../src/hooks/jev-env.js";
+import { removeRerankerToken, tokenExportPath } from "../../src/rerank/token.js";
 import { installedHookCommand, removeJevEnvHooks, upsertJevEnvHooks, upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
 import type { SetupContext } from "../../src/setup/units.js";
+
+const SOURCE_LINE = "if [ -r '/data/typesafe-env.sh' ]; then . '/data/typesafe-env.sh'; fi";
 
 /** In-memory env file: records every append. */
 function memCtx(
   opts: { env?: Record<string, string>; token?: string | null; file?: string | null } = {}
 ) {
   const writes: Array<{ path: string; data: string }> = [];
+  const exported: string[] = [];
   const ctx: JevEnvContext = {
     env: { CLAUDE_ENV_FILE: "/env-file", ...opts.env },
     readFile: async () => opts.file ?? null,
@@ -18,36 +22,69 @@ function memCtx(
       writes.push({ path, data });
     },
     resolveToken: async () => (opts.token === undefined ? "tok-123" : opts.token),
+    exportPath: "/data/typesafe-env.sh",
+    writeExport: async (data) => void exported.push(data),
   };
-  return { ctx, writes };
+  return { ctx, writes, exported };
 }
 
 describe("exportJevEnv", () => {
-  it("appends one export line to CLAUDE_ENV_FILE", async () => {
-    const { ctx, writes } = memCtx();
+  it("keeps the token out of CLAUDE_ENV_FILE, which Claude Code copies into command lines", async () => {
+    const { ctx, writes, exported } = memCtx();
     expect(await exportJevEnv(ctx)).toBe(true);
-    expect(writes).toEqual([{ path: "/env-file", data: "export TYPESAFE_API_KEY='tok-123'\n" }]);
+    expect(writes).toEqual([{ path: "/env-file", data: `${SOURCE_LINE}\n` }]);
+    expect(exported).toEqual(["export TYPESAFE_API_KEY='tok-123'\n"]);
   });
 
   it("POSIX-escapes a single quote in the token", async () => {
-    const { ctx, writes } = memCtx({ token: "a'b$c" });
+    const { ctx, exported } = memCtx({ token: "a'b$c" });
     await exportJevEnv(ctx);
-    expect(writes[0]!.data).toBe("export TYPESAFE_API_KEY='a'\\''b$c'\n");
+    expect(exported[0]).toBe("export TYPESAFE_API_KEY='a'\\''b$c'\n");
   });
 
-  it("the escaped line round-trips through a real shell", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "pb-jev-env-"));
-    try {
-      const file = join(dir, "env.sh");
-      const token = `we'ird "tok" $HOME \`x\``;
-      const { ctx } = memCtx({ token, env: { CLAUDE_ENV_FILE: file } });
-      ctx.appendFile = async (p, d) => writeFile(p, d, { flag: "a" });
-      await exportJevEnv(ctx);
-      const out = Bun.spawnSync(["sh", "-c", `. '${file}'; printf %s "$TYPESAFE_API_KEY"`]);
-      expect(out.stdout.toString()).toBe(token);
-    } finally {
+  describe("against real files", () => {
+    let dir: string;
+    const dataDir = () => join(dir, "it's data");
+    const envFile = () => join(dir, "env.sh");
+    const saved = { CLAUDE_ENV_FILE: process.env.CLAUDE_ENV_FILE, TYPESAFE_API_KEY: process.env.TYPESAFE_API_KEY };
+
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), "pb-jev-env-"));
+      process.env.CLAUDE_ENV_FILE = envFile();
+      delete process.env.TYPESAFE_API_KEY;
+    });
+    afterEach(async () => {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       await rm(dir, { recursive: true, force: true });
-    }
+    });
+
+    const tokenInShell = () => Bun.spawnSync(["sh", "-ec", `. "$1"; printf %s "$TYPESAFE_API_KEY"`, "sh", envFile()], { env: { PATH: process.env.PATH! } });
+
+    it("reaches a shell that sources the env file, from a private file", async () => {
+      const token = `we'ird "tok" $HOME \`x\``;
+      await execute(async () => token, dataDir());
+
+      expect(tokenInShell().stdout.toString()).toBe(token);
+      expect(await readFile(envFile(), "utf8")).not.toContain("tok");
+      expect((await stat(tokenExportPath(dataDir()))).mode & 0o777).toBe(0o600);
+    });
+
+    it("hands a rotated token to the same session", async () => {
+      await execute(async () => "old", dataDir());
+      await execute(async () => "new", dataDir());
+      expect(tokenInShell().stdout.toString()).toBe("new");
+      expect((await readFile(envFile(), "utf8")).trim().split("\n")).toHaveLength(1);
+    });
+
+    it("removing the token deletes the private file and leaves the shell working", async () => {
+      await execute(async () => "tok", dataDir());
+      await removeRerankerToken(dataDir());
+      expect(await Bun.file(tokenExportPath(dataDir())).exists()).toBe(false);
+      expect(tokenInShell()).toMatchObject({ exitCode: 0 });
+    });
   });
 
   it("skips when the process env already has the key", async () => {
@@ -70,15 +107,9 @@ describe("exportJevEnv", () => {
   });
 
   it("does not duplicate an export already in the file", async () => {
-    const { ctx, writes } = memCtx({ file: "export OTHER=1\nexport TYPESAFE_API_KEY='tok-123'\n" });
+    const { ctx, writes } = memCtx({ file: `export OTHER=1\n${SOURCE_LINE}\n` });
     expect(await exportJevEnv(ctx)).toBe(false);
     expect(writes).toHaveLength(0);
-  });
-
-  it("appends again when the existing export carries a different token", async () => {
-    const { ctx, writes } = memCtx({ file: "export TYPESAFE_API_KEY='old'\n" });
-    expect(await exportJevEnv(ctx)).toBe(true);
-    expect(writes[0]!.data).toBe("export TYPESAFE_API_KEY='tok-123'\n");
   });
 
   it("creates the env file with mode 0600 and leaves an existing file's mode alone", async () => {
@@ -86,19 +117,18 @@ describe("exportJevEnv", () => {
     const prevFile = process.env.CLAUDE_ENV_FILE;
     const prevKey = process.env.TYPESAFE_API_KEY;
     try {
-      const { chmod, stat } = await import("node:fs/promises");
+      const { chmod } = await import("node:fs/promises");
       const created = join(dir, "new.sh");
       const existing = join(dir, "old.sh");
       await writeFile(existing, "");
       await chmod(existing, 0o644);
       delete process.env.TYPESAFE_API_KEY;
-      const { execute } = await import("../../src/hooks/jev-env.js");
       const token = async () => "tok";
       process.env.CLAUDE_ENV_FILE = created;
-      await execute(token);
+      await execute(token, dir);
       expect((await stat(created)).mode & 0o777).toBe(0o600);
       process.env.CLAUDE_ENV_FILE = existing;
-      await execute(token);
+      await execute(token, dir);
       expect((await stat(existing)).mode & 0o777).toBe(0o644);
     } finally {
       if (prevFile === undefined) delete process.env.CLAUDE_ENV_FILE;
@@ -111,7 +141,7 @@ describe("exportJevEnv", () => {
   it("starts a new line when the file does not end with one", async () => {
     const { ctx, writes } = memCtx({ file: "export OTHER=1" });
     await exportJevEnv(ctx);
-    expect(writes[0]!.data.startsWith("\nexport TYPESAFE_API_KEY=")).toBe(true);
+    expect(writes[0]!.data.startsWith("\nif [ -r ")).toBe(true);
   });
 
   it("execute() prints nothing and never exposes the token", async () => {
@@ -126,8 +156,7 @@ describe("exportJevEnv", () => {
       delete process.env.TYPESAFE_API_KEY;
       process.stdout.write = ((c: unknown) => (out.push(String(c)), true)) as typeof process.stdout.write;
       process.stderr.write = ((c: unknown) => (out.push(String(c)), true)) as typeof process.stderr.write;
-      const { execute } = await import("../../src/hooks/jev-env.js");
-      await execute();
+      await execute(async () => "tok", dir);
     } finally {
       process.stdout.write = realOut;
       process.stderr.write = realErr;
