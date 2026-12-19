@@ -24,6 +24,6 @@ export function hookCommand(command: string, options: HookCommandOptions = {}): 
   ].join("; ");
 }
 
-export function isBareForm(installed: string, command: string): boolean {
-  return installed === command || installed === `${command}${IGNORE_FAILURE}`;
+export function isBareForm(installed: string, command: string, options: HookCommandOptions = {}): boolean {
+  return installed === command || (options.ignoreFailure === true && installed === `${command}${IGNORE_FAILURE}`);
 }

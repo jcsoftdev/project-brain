@@ -10,7 +10,7 @@
  */
 
 import { BUILD_TURN_ALLOW_RULE } from "./build-turn.js";
-import { hookCommand, isBareForm } from "./hook-command.js";
+import { hookCommand, isBareForm, type HookCommandOptions } from "./hook-command.js";
 
 const HOOK_COMMAND = "project-brain search --stdin";
 
@@ -841,15 +841,19 @@ const INSTALLED_COMMANDS = [
   SUGGEST_COMMAND,
 ];
 
-export function installedHookCommand(command: string): string {
-  return hookCommand(command, {
+function optionsOf(command: string): HookCommandOptions {
+  return {
     ignoreFailure: command === SUGGEST_COMMAND,
     noticeWhenMissing: command === ROUTING_REMINDER_COMMAND,
-  });
+  };
+}
+
+export function installedHookCommand(command: string): string {
+  return hookCommand(command, optionsOf(command));
 }
 
 function currentFormOf(installed: unknown): unknown {
-  const command = INSTALLED_COMMANDS.find((known) => typeof installed === "string" && isBareForm(installed, known));
+  const command = INSTALLED_COMMANDS.find((known) => typeof installed === "string" && isBareForm(installed, known, optionsOf(known)));
   return command === undefined ? installed : installedHookCommand(command);
 }
 

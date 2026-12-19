@@ -1,23 +1,32 @@
+import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { withRefreshedHookCommands } from "./claude-settings.js";
 import { updateSettingsFile } from "./settings-file.js";
 
 export interface RefreshHooksOptions {
-  settingsPath: string;
+  userSettings: string[];
   projectDir: string;
-  isTracked?: (path: string) => boolean;
 }
 
-function isTrackedByGit(path: string): boolean {
-  const git = Bun.spawnSync(["git", "ls-files", "--error-unmatch", path], { cwd: dirname(path), stdout: "ignore", stderr: "ignore" });
-  return git.exitCode === 0;
+const UNTRACKED = 1;
+
+function isOutsideVersionControl(file: string): boolean {
+  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
+  const git = Bun.spawnSync(["git", "ls-files", "--error-unmatch", "--", file], {
+    cwd: dirname(file),
+    env: { ...Object.fromEntries(inherited), LC_ALL: "C" },
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  return git.exitCode === UNTRACKED || git.stderr.toString().includes("not a git repository");
 }
 
-async function refreshFile(path: string, mayRewrite: () => boolean): Promise<boolean> {
+async function refreshFile(path: string, mayRewrite: (file: string) => boolean): Promise<boolean> {
   try {
-    const outcome = await updateSettingsFile(path, (settings) => {
+    const file = await realpath(path);
+    const outcome = await updateSettingsFile(file, (settings) => {
       const next = withRefreshedHookCommands(settings);
-      return next !== null && mayRewrite() ? next : null;
+      return next !== null && mayRewrite(file) ? next : null;
     });
     return outcome === "written";
   } catch {
@@ -25,12 +34,13 @@ async function refreshFile(path: string, mayRewrite: () => boolean): Promise<boo
   }
 }
 
-export async function refreshHookCommands(options: RefreshHooksOptions): Promise<string[]> {
-  const { settingsPath, projectDir, isTracked = isTrackedByGit } = options;
+export async function refreshHookCommands({ userSettings, projectDir }: RefreshHooksOptions): Promise<string[]> {
   const projectSettings = join(projectDir, ".claude", "settings.json");
   const refreshed: string[] = [];
 
-  if (await refreshFile(settingsPath, () => true)) refreshed.push(settingsPath);
-  if (await refreshFile(projectSettings, () => !isTracked(projectSettings))) refreshed.push(projectSettings);
+  for (const path of userSettings) {
+    if (await refreshFile(path, () => true)) refreshed.push(path);
+  }
+  if (await refreshFile(projectSettings, isOutsideVersionControl)) refreshed.push(projectSettings);
   return refreshed;
 }

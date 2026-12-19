@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installedHookCommand } from "../../src/hooks/claude-settings.js";
 import { discoverProfiles, mergeProfileSettings, OPT_OUT_FILE, settingsDrift, syncProfile } from "../../src/profiles/sync.js";
 import { installMissingPlugins, marketplaceArgument } from "../../src/profiles/plugins.js";
 
@@ -58,6 +59,22 @@ describe("settingsDrift", () => {
 });
 
 describe("syncProfile", () => {
+  it.each([
+    ["in the profile's settings", "settings.json"],
+    ["saved in its overlay", "profile.json"],
+  ])("does not duplicate a hook whose old command is still %s", async (_where, file) => {
+    const guard = "project-brain arch-guard";
+    const group = (command: string) => ({ PreToolUse: [{ matcher: "Edit", hooks: [{ type: "command", command }] }] });
+    await write(join(baseDir, "settings.json"), { hooks: group(installedHookCommand(guard)) });
+    await write(join(profileDir, "settings.json"), { hooks: group(guard) });
+    await write(join(profileDir, file), { hooks: group(guard) });
+
+    await syncProfile(paths());
+    await syncProfile(paths());
+
+    expect((await read(join(profileDir, "settings.json"))).hooks).toEqual(group(installedHookCommand(guard)));
+  });
+
   it("bootstraps an existing profile: its own changes move to profile.json and the base fills the rest", async () => {
     await write(join(profileDir, "settings.json"), { theme: "dark", enabledPlugins: { "creai@creai": true } });
     await write(join(profileDir, ".claude.json"), { oauthAccount: { emailAddress: "x" }, mcpServers: { deepwiki: { url: "d" } } });

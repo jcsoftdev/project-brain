@@ -21,10 +21,11 @@ export async function updateSettingsFile(
     const next = change(parsed as Record<string, unknown>);
     if (next === null) return "unchanged";
 
-    const now = await stat(target);
-    if (now.mtimeMs !== before.mtimeMs || now.size !== before.size) continue;
-    await writeFileAtomic(target, `${JSON.stringify(next, null, 2)}\n`);
-    return "written";
+    const beforeRename = async () => {
+      const now = await stat(target);
+      return now.mtimeMs === before.mtimeMs && now.size === before.size;
+    };
+    if (await writeFileAtomic(target, `${JSON.stringify(next, null, 2)}\n`, { beforeRename })) return "written";
   }
   return "skipped";
 }

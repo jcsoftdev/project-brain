@@ -145,8 +145,10 @@ if (!SKIPS_PREAMBLE.includes(command as string) && !WANTS_HELP) {
       const { refreshHookCommands } = await import("./hooks/refresh-hooks.js");
       const { join } = await import("node:path");
       const { homedir } = await import("node:os");
+      const userSettings = [process.env.BRAIN_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json")];
+      if (process.env.CLAUDE_CONFIG_DIR) userSettings.push(join(process.env.CLAUDE_CONFIG_DIR, "settings.json"));
       const refreshed = await refreshHookCommands({
-        settingsPath: process.env.BRAIN_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json"),
+        userSettings,
         projectDir: process.cwd(),
       });
       if (refreshed.length > 0) {

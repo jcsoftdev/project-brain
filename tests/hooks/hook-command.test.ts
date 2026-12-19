@@ -83,7 +83,7 @@ posixOnly("upgrading bare commands", () => {
   const bare = {
     model: "opus",
     hooks: {
-      SessionStart: [hook(ROUTING), hook("project-brain worktree-hook session"), hook("project-brain my-own --thing")],
+      SessionStart: [hook(ROUTING), hook("project-brain worktree-hook session"), hook("project-brain my-own --thing"), hook(`${GUARD} 2>/dev/null || true`)],
       PreToolUse: [{ matcher: "Task|Agent", ...hook("project-brain worktree-guard") }, hook(`cd /x && ${GUARD}`), { hooks: [{ type: "prompt", prompt: "p" }] }],
     },
   };
@@ -94,6 +94,7 @@ posixOnly("upgrading bare commands", () => {
         hook(installedHookCommand(ROUTING)),
         hook(installedHookCommand("project-brain worktree-hook session")),
         hook("project-brain my-own --thing"),
+        hook(`${GUARD} 2>/dev/null || true`),
       ],
       PreToolUse: [
         { matcher: "Task|Agent", ...hook(installedHookCommand("project-brain worktree-guard")) },
@@ -145,7 +146,7 @@ posixOnly("upgrading bare commands", () => {
     });
 
     it("updates the user's and the project's settings once", async () => {
-      const options = { settingsPath, projectDir: join(dir, "project") };
+      const options = { userSettings: [settingsPath], projectDir: join(dir, "project") };
       expect(await refreshHookCommands(options)).toEqual([settingsPath, projectSettings]);
       expect(await read(settingsPath)).toEqual(upgraded);
       expect(hasBareHookCommand(await read(projectSettings))).toBe(false);
@@ -155,38 +156,74 @@ posixOnly("upgrading bare commands", () => {
       expect(await readFile(settingsPath, "utf8")).toBe(text);
     });
 
-    it("leaves project settings that git tracks", async () => {
-      const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: join(dir, "project") });
-      git("init", "-q");
-      git("add", "-f", ".claude/settings.json");
-      expect(await refreshHookCommands({ settingsPath, projectDir: join(dir, "project") })).toEqual([settingsPath]);
-      expect(await read(projectSettings)).toEqual(context);
+    describe("project settings that git tracks", () => {
+      const identity = { GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@a", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@a" };
+      const git = (cwd: string, ...args: string[]) => {
+        const result = Bun.spawnSync(["git", ...args], { cwd, env: { PATH: process.env.PATH!, HOME: dir, ...identity } });
+        if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      };
+      const inherited = process.env.GIT_DIR;
+      beforeEach(() => {
+        git(join(dir, "project"), "init", "-q", "-b", "main");
+        git(join(dir, "project"), "add", "-f", ".claude/settings.json");
+        git(join(dir, "project"), "commit", "-qm", "a");
+      });
+      afterEach(() => {
+        if (inherited === undefined) delete process.env.GIT_DIR;
+        else process.env.GIT_DIR = inherited;
+      });
+
+      it("are left alone", async () => {
+        expect(await refreshHookCommands({ userSettings: [], projectDir: join(dir, "project") })).toEqual([]);
+        expect(await read(projectSettings)).toEqual(context);
+      });
+
+      it("are left alone inside a git hook of a linked worktree, where GIT_DIR is set", async () => {
+        const linked = join(dir, "linked");
+        git(join(dir, "project"), "worktree", "add", "-q", linked, "-b", "w");
+        process.env.GIT_DIR = join(dir, "project", ".git", "worktrees", "linked");
+        expect(await refreshHookCommands({ userSettings: [], projectDir: linked })).toEqual([]);
+      });
+
+      it("are left alone behind a symlinked .claude", async () => {
+        await mkdir(join(dir, "other"));
+        await symlink(join(dir, "project", ".claude"), join(dir, "other", ".claude"));
+        expect(await refreshHookCommands({ userSettings: [], projectDir: join(dir, "other") })).toEqual([]);
+      });
+
+      it("are left alone when git cannot answer", async () => {
+        await writeFile(join(dir, "project", ".git", "index"), "broken");
+        expect(await refreshHookCommands({ userSettings: [], projectDir: join(dir, "project") })).toEqual([]);
+      });
     });
 
     it("writes through a symlinked settings file", async () => {
       const link = join(dir, "link.json");
       await symlink(settingsPath, link);
-      await refreshHookCommands({ settingsPath: link, projectDir: dir });
+      await refreshHookCommands({ userSettings: [link], projectDir: dir });
       expect((await lstat(link)).isSymbolicLink()).toBe(true);
       expect(await read(settingsPath)).toEqual(upgraded);
     });
 
     it("leaves malformed or missing settings alone", async () => {
       await writeFile(settingsPath, "{ not json");
-      expect(await refreshHookCommands({ settingsPath, projectDir: join(dir, "absent") })).toEqual([]);
+      expect(await refreshHookCommands({ userSettings: [settingsPath], projectDir: join(dir, "absent") })).toEqual([]);
       expect(await readFile(settingsPath, "utf8")).toBe("{ not json");
     });
 
     it.each([
-      ["updates them at startup from an installed build", "1", true],
+      ["updates them at startup when it may write global state", "1", true],
       ["never updates them from a source checkout", "", false],
     ])("the CLI %s", async (_name, force, updated) => {
+      await mkdir(join(dir, "profile"));
+      await writeFile(join(dir, "profile", "settings.json"), JSON.stringify(context));
       const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../../src/cli.ts"), "--help"], {
         cwd: join(dir, "project"),
         env: {
           ...process.env,
           HOME: dir,
           BRAIN_CLAUDE_SETTINGS: settingsPath,
+          CLAUDE_CONFIG_DIR: join(dir, "profile"),
           BRAIN_NO_UPDATE_CHECK: "1",
           BRAIN_NO_SKILL_REFRESH: "1",
           BRAIN_NO_MOD_REFRESH: "1",
@@ -200,6 +237,7 @@ posixOnly("upgrading bare commands", () => {
       await proc.exited;
       expect(stdout).not.toContain("updated the hook commands");
       expect(hasBareHookCommand(await read(settingsPath))).toBe(!updated);
+      expect(hasBareHookCommand(await read(join(dir, "profile", "settings.json")))).toBe(!updated);
     }, 30_000);
   });
 });
