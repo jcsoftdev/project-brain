@@ -70,6 +70,11 @@ const neverSleeps = async (): Promise<void> => {
   throw new Error("a batch that should not have waited slept");
 };
 
+function neverRepeatingClock(): () => number {
+  let last = 0;
+  return () => (last = Math.max(last + 1, Date.now()));
+}
+
 async function untilTicketsWaiting(count: number): Promise<void> {
   while (waitingTickets().length !== count) await new Promise((r) => setTimeout(r, 1));
 }
@@ -96,11 +101,12 @@ function interleavingRuns(batchesPerRun: Record<string, number>) {
   const served: string[] = [];
   let inFlight = 0;
   let maxInFlight = 0;
+  const now = neverRepeatingClock();
   const othersStillOwedABatch = (name: string): number =>
     Object.entries(remaining).filter(([other, left]) => other !== name && left > 0).length;
 
   const run = (name: string, pid: number) =>
-    withEmbedTurns(processOptions(pid), async (turns) => {
+    withEmbedTurns(processOptions(pid, { now }), async (turns) => {
       const batches = remaining[name];
       for (let i = 0; i < batches; i++) {
         await turns.take(async () => {
