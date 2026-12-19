@@ -97,30 +97,35 @@ jobs:
           - os: macos-latest
             target: darwin-arm64
             bun_target: bun-darwin-arm64
+            bun_version: "1.5.0"
             node_os: darwin
             node_cpu: arm64
             ext: ""
           - os: ubuntu-latest
             target: linux-x64
             bun_target: bun-linux-x64
+            bun_version: "1.3.14"
             node_os: linux
             node_cpu: x64
             ext: ""
           - os: ubuntu-24.04-arm
             target: linux-arm64
             bun_target: bun-linux-arm64
+            bun_version: "1.3.14"
             node_os: linux
             node_cpu: arm64
             ext: ""
           - os: windows-latest
             target: windows-x64
             bun_target: bun-windows-x64
+            bun_version: "1.5.0"
             node_os: win32
             node_cpu: x64
             ext: ".exe"
           - os: windows-11-arm
             target: windows-arm64
             bun_target: bun-windows-arm64
+            bun_version: "1.5.0"
             node_os: win32
             node_cpu: arm64
             ext: ".exe"
@@ -132,11 +137,14 @@ jobs:
         with:
           # Pinned (not `latest`) to match the Bun version the multi-entrypoint
           # `--compile` worker-bundling fix (see src/parser/pool.ts) was
-          # actually verified against — this project's bun.lock also pins
-          # bun-types/@types/bun to 1.5.0. `--compile`'s entrypoint-flattening
+          # actually verified against. `--compile`'s entrypoint-flattening
           # behavior this fix relies on is an undocumented implementation
           # detail, so silent version drift here is a real regression risk.
-          bun-version: "1.5.0"
+          #
+          # Linux stays on 1.3.14: the 1.5.0 runtime is ~50-65MB larger, which
+          # took the Linux tarballs to 208-215MB and npm refused them with
+          # E413 (v0.55.0). Every other target builds with 1.5.0.
+          bun-version: ${{ matrix.bun_version }}
 
       - uses: actions/setup-node@v5
         with:
@@ -183,8 +191,9 @@ jobs:
             echo "### Binary size — ${{ matrix.target }}"
             echo '```'
             du -h "$BIN" 2>/dev/null || echo "(could not stat $BIN)"
+            echo "gzipped: $(( $(gzip -c "$BIN" | wc -c) / 1000000 )) MB"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
 
       - name: Smoke test native binary
