@@ -13,6 +13,7 @@ import {
   buildTitleNotice,
 } from "../../src/hooks/session-title.js";
 import {
+  installedHookCommand,
   upsertSessionTitleHook,
   removeSessionTitleHook,
 } from "../../src/hooks/claude-settings.js";
@@ -189,8 +190,8 @@ describe("upsertSessionTitleHook", () => {
 
   it("wires the notice to SessionStart and the apply to Stop", () => {
     const settings = upsertSessionTitleHook(null);
-    expect(commands(settings, "SessionStart")).toContain("project-brain session-title notice");
-    expect(commands(settings, "Stop")).toContain("project-brain session-title apply");
+    expect(commands(settings, "SessionStart")).toContain(installedHookCommand("project-brain session-title notice"));
+    expect(commands(settings, "Stop")).toContain(installedHookCommand("project-brain session-title apply"));
   });
 
   it("is idempotent, so a second setup does not double the hook", () => {

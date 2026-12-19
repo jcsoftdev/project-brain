@@ -10,12 +10,13 @@
  */
 
 import { BUILD_TURN_ALLOW_RULE } from "./build-turn.js";
+import { hookCommand, isBareForm } from "./hook-command.js";
 
 const HOOK_COMMAND = "project-brain search --stdin";
 
 const HOOK_COMMAND_ENTRY = {
   type: "command",
-  command: HOOK_COMMAND,
+  command: hookCommand(HOOK_COMMAND),
   // Measured baseline is ~4-4.1s per invocation (the internal 4000ms
   // safety race in commands/search.ts execute() + process exit overhead)
   // even with a warm Ollama — 8s left too little margin under real-world
@@ -64,6 +65,7 @@ export function upsertContextHook(existing: object | null): object {
   const alreadyInstalled = current.some(groupHasContextHook);
 
   hooks.UserPromptSubmit = alreadyInstalled ? current : [...current, HOOK_GROUP];
+  refreshBareCommands(hooks);
 
   return { ...base, hooks };
 }
@@ -92,6 +94,7 @@ function addGroup(
   needle: string,
   group: object
 ): void {
+  refreshBareCommands(hooks);
   const current: Array<Record<string, unknown>> = Array.isArray(hooks[event])
     ? (hooks[event] as Array<Record<string, unknown>>)
     : [];
@@ -146,7 +149,7 @@ export function upsertRoutingHooks(
     hooks: [
       {
         type: "command",
-        command: ROUTING_REMINDER_COMMAND,
+        command: installedHookCommand(ROUTING_REMINDER_COMMAND),
         timeout: 5,
         statusMessage: "project-brain: model-routing rules",
       },
@@ -159,7 +162,7 @@ export function upsertRoutingHooks(
       hooks: [
         {
           type: "command",
-          command: ROUTING_GUARD_COMMAND,
+          command: installedHookCommand(ROUTING_GUARD_COMMAND),
           timeout: 5,
           statusMessage: "project-brain: checking delegation tier",
         },
@@ -208,7 +211,7 @@ export function upsertWorktreeHooks(
     hooks: [
       {
         type: "command",
-        command: WORKTREE_SESSION_COMMAND,
+        command: installedHookCommand(WORKTREE_SESSION_COMMAND),
         timeout: 10,
         statusMessage: "project-brain: worktree identity",
       },
@@ -219,7 +222,7 @@ export function upsertWorktreeHooks(
     hooks: [
       {
         type: "command",
-        command: WORKTREE_CLEANUP_COMMAND,
+        command: installedHookCommand(WORKTREE_CLEANUP_COMMAND),
         timeout: 15,
         statusMessage: "project-brain: reclaim worktree index",
       },
@@ -232,7 +235,7 @@ export function upsertWorktreeHooks(
       hooks: [
         {
           type: "command",
-          command: WORKTREE_GUARD_COMMAND,
+          command: installedHookCommand(WORKTREE_GUARD_COMMAND),
           timeout: 10,
         },
       ],
@@ -287,7 +290,7 @@ export function upsertSessionTitleHook(existing: object | null): object {
     hooks: [
       {
         type: "command",
-        command: SESSION_TITLE_NOTICE_COMMAND,
+        command: installedHookCommand(SESSION_TITLE_NOTICE_COMMAND),
         timeout: 5,
         statusMessage: "project-brain: session naming rule",
       },
@@ -298,7 +301,7 @@ export function upsertSessionTitleHook(existing: object | null): object {
     hooks: [
       {
         type: "command",
-        command: SESSION_TITLE_APPLY_COMMAND,
+        command: installedHookCommand(SESSION_TITLE_APPLY_COMMAND),
         timeout: 5,
         statusMessage: "project-brain: session title",
       },
@@ -348,7 +351,7 @@ export function upsertWorktreeSweepHook(existing: object | null): object {
   const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
 
   addGroup(hooks, "SessionEnd", WORKTREE_SWEEP_COMMAND, {
-    hooks: [{ type: "command", command: WORKTREE_SWEEP_COMMAND, timeout: 20 }],
+    hooks: [{ type: "command", command: installedHookCommand(WORKTREE_SWEEP_COMMAND), timeout: 20 }],
   });
 
   return { ...base, hooks };
@@ -387,7 +390,7 @@ export function upsertMaintenanceHook(existing: object | null): object {
   const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
 
   addGroup(hooks, "SessionEnd", MAINTAIN_COMMAND, {
-    hooks: [{ type: "command", command: MAINTAIN_COMMAND, timeout: 5 }],
+    hooks: [{ type: "command", command: installedHookCommand(MAINTAIN_COMMAND), timeout: 5 }],
   });
 
   return { ...base, hooks };
@@ -416,7 +419,7 @@ export function upsertProfileSyncHook(existing: object | null): object {
       : {};
   const hooks: Record<string, unknown> = { ...((base.hooks as Record<string, unknown>) ?? {}) };
   addGroup(hooks, "SessionStart", PROFILE_SYNC_COMMAND, {
-    hooks: [{ type: "command", command: PROFILE_SYNC_COMMAND, timeout: 10 }],
+    hooks: [{ type: "command", command: installedHookCommand(PROFILE_SYNC_COMMAND), timeout: 10 }],
   });
   return { ...base, hooks };
 }
@@ -479,7 +482,7 @@ export function upsertArchGuardHooks(existing: object | null): object {
     hooks: [
       {
         type: "command",
-        command: ARCH_GUARD_COMMAND,
+        command: installedHookCommand(ARCH_GUARD_COMMAND),
         timeout: 5,
         statusMessage: "project-brain: checking architecture boundaries",
       },
@@ -527,7 +530,7 @@ export function upsertStyleGuardHooks(existing: object | null): object {
       hooks: [
         {
           type: "command",
-          command: STYLE_GUARD_COMMAND,
+          command: installedHookCommand(STYLE_GUARD_COMMAND),
           timeout: 5,
           statusMessage: "project-brain: loading coding rules",
         },
@@ -544,7 +547,7 @@ const SKILL_GATE_COMMAND = "project-brain skill-gate";
 
 const skillGateHook = (extra: object = {}) => ({
   type: "command",
-  command: SKILL_GATE_COMMAND,
+  command: installedHookCommand(SKILL_GATE_COMMAND),
   timeout: 5,
   ...extra,
 });
@@ -586,7 +589,7 @@ export function upsertBrowserRouteHook(existing: object | null): object {
 
   addGroup(hooks, "PreToolUse", BROWSER_ROUTE_COMMAND, {
     matcher: BROWSER_TOOL_MATCHER,
-    hooks: [{ type: "command", command: BROWSER_ROUTE_COMMAND, timeout: 5 }],
+    hooks: [{ type: "command", command: installedHookCommand(BROWSER_ROUTE_COMMAND), timeout: 5 }],
   });
 
   return { ...base, hooks };
@@ -628,7 +631,7 @@ export function upsertBuildTurnHook(existing: object | null): object {
 
   addGroup(hooks, "PreToolUse", BUILD_TURN_HOOK_COMMAND, {
     matcher: "Bash",
-    hooks: [{ type: "command", command: BUILD_TURN_HOOK_COMMAND, timeout: 5 }],
+    hooks: [{ type: "command", command: installedHookCommand(BUILD_TURN_HOOK_COMMAND), timeout: 5 }],
   });
 
   return { ...withAllowRule(base, BUILD_TURN_ALLOW_RULE, true), hooks };
@@ -653,7 +656,7 @@ export function upsertScopedTestsHook(existing: object | null): object {
   return withHooks(existing, (hooks) =>
     addGroup(hooks, "PreToolUse", SCOPED_TESTS_COMMAND, {
       matcher: "Bash",
-      hooks: [{ type: "command", command: SCOPED_TESTS_COMMAND, timeout: 5 }],
+      hooks: [{ type: "command", command: installedHookCommand(SCOPED_TESTS_COMMAND), timeout: 5 }],
     })
   );
 }
@@ -688,7 +691,7 @@ export function upsertCommitCheckHooks(existing: object | null): object {
     hooks: [
       {
         type: "command",
-        command: COMMIT_CHECK_COMMAND,
+        command: installedHookCommand(COMMIT_CHECK_COMMAND),
         if: "Bash(git *)",
         timeout: 5,
         statusMessage: "project-brain: pre-commit check",
@@ -743,7 +746,7 @@ export function upsertReportContractHook(existing: object | null): object {
 
   addGroup(hooks, "PreToolUse", REPORT_CONTRACT_COMMAND, {
     matcher: SPAWN_TOOL_MATCHER,
-    hooks: [{ type: "command", command: REPORT_CONTRACT_COMMAND, timeout: 5 }],
+    hooks: [{ type: "command", command: installedHookCommand(REPORT_CONTRACT_COMMAND), timeout: 5 }],
   });
 
   return { ...base, hooks };
@@ -782,7 +785,7 @@ export function upsertJevEnvHooks(existing: object | null): object {
     hooks: [
       {
         type: "command",
-        command: JEV_ENV_COMMAND,
+        command: installedHookCommand(JEV_ENV_COMMAND),
         timeout: 5,
         statusMessage: "project-brain: exporting TypeSafe token",
       },
@@ -814,13 +817,71 @@ export function removeJevEnvHooks(existing: object | null): object {
 /** What identifies the hook in settings.json, whichever form of the command is installed. */
 export const SUGGEST_COMMAND = "project-brain suggest --stdin";
 
-/**
- * What gets installed. The suffix keeps an older binary on PATH (where `suggest` is an unknown
- * command and exits 1) or a settings.json shared with another machine from raising a hook error
- * on every prompt. Matching is on {@link SUGGEST_COMMAND}, so the bare form older builds wrote is
- * still recognised as installed and removed.
- */
-const SUGGEST_HOOK_COMMAND = `${SUGGEST_COMMAND} 2>/dev/null || true`;
+const INSTALLED_COMMANDS = [
+  HOOK_COMMAND,
+  ROUTING_REMINDER_COMMAND,
+  ROUTING_GUARD_COMMAND,
+  WORKTREE_SESSION_COMMAND,
+  WORKTREE_CLEANUP_COMMAND,
+  WORKTREE_GUARD_COMMAND,
+  SESSION_TITLE_NOTICE_COMMAND,
+  SESSION_TITLE_APPLY_COMMAND,
+  WORKTREE_SWEEP_COMMAND,
+  MAINTAIN_COMMAND,
+  PROFILE_SYNC_COMMAND,
+  ARCH_GUARD_COMMAND,
+  STYLE_GUARD_COMMAND,
+  SKILL_GATE_COMMAND,
+  BROWSER_ROUTE_COMMAND,
+  BUILD_TURN_HOOK_COMMAND,
+  SCOPED_TESTS_COMMAND,
+  COMMIT_CHECK_COMMAND,
+  REPORT_CONTRACT_COMMAND,
+  JEV_ENV_COMMAND,
+  SUGGEST_COMMAND,
+];
+
+export function installedHookCommand(command: string): string {
+  return hookCommand(command, {
+    ignoreFailure: command === SUGGEST_COMMAND,
+    noticeWhenMissing: command === ROUTING_REMINDER_COMMAND,
+  });
+}
+
+function currentFormOf(installed: unknown): unknown {
+  const command = INSTALLED_COMMANDS.find((known) => typeof installed === "string" && isBareForm(installed, known));
+  return command === undefined ? installed : installedHookCommand(command);
+}
+
+function refreshedHook(hook: Record<string, unknown>): Record<string, unknown> {
+  const command = currentFormOf(hook?.command);
+  return command === hook?.command ? hook : { ...hook, command };
+}
+
+function refreshBareCommands(hooks: Record<string, unknown>): void {
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) continue;
+    hooks[event] = groups.map((group) =>
+      Array.isArray(group?.hooks)
+        ? { ...group, hooks: group.hooks.map(refreshedHook) }
+        : group
+    );
+  }
+}
+
+export function withRefreshedHookCommands(settings: Record<string, unknown>): Record<string, unknown> | null {
+  if (!hasBareHookCommand(settings)) return null;
+  const hooks = { ...(settings.hooks as Record<string, unknown>) };
+  refreshBareCommands(hooks);
+  return { ...settings, hooks };
+}
+
+export function hasBareHookCommand(settings: Record<string, unknown> | null, command = ""): boolean {
+  const groups = Object.values((settings?.hooks as Record<string, unknown>) ?? {}).flat() as Array<Record<string, unknown> | null>;
+  return groups
+    .flatMap((group) => (Array.isArray(group?.hooks) ? (group.hooks as Array<Record<string, unknown>>) : []))
+    .some((hook) => typeof hook.command === "string" && hook.command.includes(command) && currentFormOf(hook.command) !== hook.command);
+}
 
 /**
  * Add the global skill/tool suggestion hook to a parsed settings object.
@@ -843,7 +904,7 @@ export function upsertSuggestHook(existing: object | null): object {
     hooks: [
       {
         type: "command",
-        command: SUGGEST_HOOK_COMMAND,
+        command: installedHookCommand(SUGGEST_COMMAND),
         timeout: 10,
         statusMessage: "project-brain: suggesting skill/tool",
       },

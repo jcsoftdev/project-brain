@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SetupContext } from "../../src/setup/units.js";
 import {
+  installedHookCommand,
   removeStyleGuardHooks,
   upsertArchGuardHooks,
   upsertStyleGuardHooks,
@@ -16,7 +17,7 @@ describe("style-guard settings", () => {
   it("registers one PreToolUse group on the edit tools", () => {
     const [group] = preToolUse(upsertStyleGuardHooks(null));
     expect(group.matcher).toBe("Edit|Write|MultiEdit");
-    expect(group.hooks[0]).toMatchObject({ type: "command", command: "project-brain style-guard", timeout: 5 });
+    expect(group.hooks[0]).toMatchObject({ type: "command", command: installedHookCommand("project-brain style-guard"), timeout: 5 });
   });
 
   it("is idempotent and does not mutate its input", () => {
@@ -28,9 +29,9 @@ describe("style-guard settings", () => {
 
   it("removal leaves sibling guards and unrelated settings", () => {
     const both: any = upsertStyleGuardHooks({ ...upsertArchGuardHooks({ permissions: { allow: ["Bash(ls:*)"] } }) });
-    expect(commands(both).sort()).toEqual(["project-brain arch-guard", "project-brain style-guard"]);
+    expect(commands(both).sort()).toEqual([installedHookCommand("project-brain arch-guard"), installedHookCommand("project-brain style-guard")]);
     const removed: any = removeStyleGuardHooks(both);
-    expect(commands(removed)).toEqual(["project-brain arch-guard"]);
+    expect(commands(removed)).toEqual([installedHookCommand("project-brain arch-guard")]);
     expect(removed.permissions).toEqual({ allow: ["Bash(ls:*)"] });
     expect((removeStyleGuardHooks(upsertStyleGuardHooks(null)) as any).hooks.PreToolUse).toBeUndefined();
     expect(() => removeStyleGuardHooks(null)).not.toThrow();

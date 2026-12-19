@@ -2,7 +2,7 @@ import { describe, it, expect } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { removeArchGuardHooks, upsertArchGuardHooks, upsertRoutingHooks, upsertWorktreeHooks } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, removeArchGuardHooks, upsertArchGuardHooks, upsertRoutingHooks, upsertWorktreeHooks } from "../../src/hooks/claude-settings.js";
 import type { SetupContext } from "../../src/setup/units.js";
 
 function preToolUse(settings: any): any[] {
@@ -13,7 +13,7 @@ describe("upsertArchGuardHooks", () => {
   it("installs a PreToolUse group matched on every file-writing tool", () => {
     const [group] = preToolUse(upsertArchGuardHooks(null));
     expect(group.matcher.split("|").sort()).toEqual(["Edit", "MultiEdit", "Write"]);
-    expect(group.hooks[0]).toMatchObject({ type: "command", command: "project-brain arch-guard", timeout: 5 });
+    expect(group.hooks[0]).toMatchObject({ type: "command", command: installedHookCommand("project-brain arch-guard"), timeout: 5 });
   });
 
   it("is idempotent", () => {
@@ -37,7 +37,7 @@ describe("upsertArchGuardHooks", () => {
 
     const removed: any = removeArchGuardHooks(settings);
     const left = preToolUse(removed).map((g: any) => g.hooks[0].command);
-    expect(left.sort()).toEqual(["project-brain routing-guard", "project-brain worktree-guard"]);
+    expect(left.sort()).toEqual([installedHookCommand("project-brain routing-guard"), installedHookCommand("project-brain worktree-guard")]);
     expect(removed.permissions).toEqual({ allow: ["Bash(ls:*)"] });
   });
 

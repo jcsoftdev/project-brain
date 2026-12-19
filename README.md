@@ -181,6 +181,12 @@ bun build ./src/cli.ts ./src/parser/worker.ts --compile --outfile project-brain
 
 Skills live in your assistant's global skills directory, not in the package, so upgrading the binary does not move them. project-brain compares the installed skill content against what the running binary carries and refreshes any directory it originally created — whichever way you upgraded. It never creates one (that is `setup`'s job) and never touches a directory it cannot prove it wrote. Opt out with `BRAIN_NO_SKILL_REFRESH=1`. A checkout run from source (`bun src/cli.ts`, in a worktree or not) never refreshes skills, repairs host configs or adds hooks, so a branch cannot push unreleased content into your sessions; set `BRAIN_FORCE_SKILL_REFRESH=1` to allow those writes anyway.
 
+### Hooks when project-brain is not on PATH
+
+Claude Code runs hooks with `/bin/sh`, which reads none of your shell profiles. Each hook command therefore also looks in the Homebrew directories, `/usr/local/bin`, `~/.local/bin` and `~/.bun/bin`. Where project-brain is not installed, for example in a `settings.json` shared with another machine, the hooks do nothing, guards included, and the session start says so in one line. Nothing is installed for you.
+
+Hooks written by an older version are updated in place the next time an installed build runs any command, including the MCP server that starts with each session. A project's own `.claude/settings.json` is updated too, unless git tracks it: run `project-brain init` there and commit the change. Opt out with `BRAIN_NO_CONFIG_REPAIR=1`.
+
 ## Usage modes
 
 project-brain runs in two modes — CLI and inside AI tools. Both call the same underlying commands.

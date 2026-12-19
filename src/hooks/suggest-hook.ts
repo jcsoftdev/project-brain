@@ -13,10 +13,11 @@
  * selection is checked as well, for a decline recorded before the marker existed.
  */
 
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.js";
 import { SUGGEST_COMMAND, upsertSuggestHook } from "./claude-settings.js";
+import { updateSettingsFile } from "./settings-file.js";
 
 export type SuggestHookState = "installed" | "opted-out";
 
@@ -62,25 +63,14 @@ export async function selfInstallSuggestHook(opts: {
     if ((await readSuggestMarker(opts.dataDir)) !== null) return false;
     if (await declinedInSetup(opts.selectionPath ?? join(opts.dataDir, "setup-selection.json"))) return false;
 
-    // Write through a symlinked settings.json rather than replacing the link.
-    const target = await realpath(opts.settingsPath);
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const before = await stat(target);
-      const parsed: unknown = JSON.parse(await readFile(target, "utf-8"));
-      await opts.afterRead?.();
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
-
-      const present = JSON.stringify((parsed as { hooks?: unknown }).hooks ?? {}).includes(SUGGEST_COMMAND);
-      if (!present) {
-        const now = await stat(target);
-        if (now.mtimeMs !== before.mtimeMs || now.size !== before.size) continue;
-        await writeFileAtomic(target, `${JSON.stringify(upsertSuggestHook(parsed), null, 2)}\n`);
-      }
-      await writeSuggestMarker(opts.dataDir, "installed");
-      return !present;
-    }
-    return false;
+    const outcome = await updateSettingsFile(
+      opts.settingsPath,
+      (settings) => (JSON.stringify(settings.hooks ?? {}).includes(SUGGEST_COMMAND) ? null : upsertSuggestHook(settings)),
+      opts.afterRead
+    );
+    if (outcome === "skipped") return false;
+    await writeSuggestMarker(opts.dataDir, "installed");
+    return outcome === "written";
   } catch {
     return false;
   }

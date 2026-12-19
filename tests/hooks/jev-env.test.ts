@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJevEnv, type JevEnvContext } from "../../src/hooks/jev-env.js";
-import { removeJevEnvHooks, upsertJevEnvHooks, upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, removeJevEnvHooks, upsertJevEnvHooks, upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
 import type { SetupContext } from "../../src/setup/units.js";
 
 /** In-memory env file: records every append. */
@@ -147,7 +147,7 @@ describe("upsertJevEnvHooks / removeJevEnvHooks", () => {
     const [group] = sessionStart(upsertJevEnvHooks(null));
     expect(group.hooks[0]).toMatchObject({
       type: "command",
-      command: "project-brain jev-env",
+      command: installedHookCommand("project-brain jev-env"),
       timeout: 5,
     });
     expect(group.hooks[0].statusMessage).toStartWith("project-brain:");
@@ -168,7 +168,7 @@ describe("upsertJevEnvHooks / removeJevEnvHooks", () => {
 
     const removed: any = removeJevEnvHooks(both);
     expect(sessionStart(removed).map((g: any) => g.hooks[0].command)).toEqual([
-      "project-brain routing-rules",
+      installedHookCommand("project-brain routing-rules"),
     ]);
     expect(removed.permissions).toEqual({ allow: ["Bash(ls:*)"] });
   });

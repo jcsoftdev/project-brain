@@ -67,6 +67,6 @@ describe("declining the suggest hook in setup sticks", () => {
     const { dataDir, userPromptCommands } = await setup(["hooks:suggest"]);
 
     expect(await readSuggestMarker(dataDir)).toBe("installed");
-    expect((await userPromptCommands()).some((c: string) => c.startsWith("project-brain suggest --stdin"))).toBe(true);
+    expect((await userPromptCommands()).some((c: string) => c.includes("project-brain suggest --stdin"))).toBe(true);
   });
 });
