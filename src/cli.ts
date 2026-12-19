@@ -484,6 +484,11 @@ switch (command) {
     await execute();
     break;
   }
+  case "scoped-tests": {
+    const { execute } = await import("./hooks/scoped-tests.js");
+    await execute();
+    break;
+  }
   case "build-turn": {
     const { execute } = await import("./commands/build-turn.js");
     await execute(args);

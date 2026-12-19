@@ -388,7 +388,7 @@ function hookUnit(spec: {
   description: string;
   probe: string;
   strictOf: (ctx: SetupContext) => boolean;
-  /** A hook that blocks a tool call is opt-in; the guidance hooks default to on. */
+  /** A hook that can strand a tool call is opt-in; guidance hooks, and a block that says how to get past it, default to on. */
   defaultSelected?: boolean;
   defaultWhen?: (ctx: SetupContext) => Promise<boolean>;
   load: () => Promise<{
@@ -829,6 +829,21 @@ export function guidanceUnits(): SetupUnit[] {
       load: async () => {
         const m = await import("../hooks/claude-settings.js");
         return { upsert: m.upsertBuildTurnHook, remove: m.removeBuildTurnHook };
+      },
+    }),
+
+    hookUnit({
+      id: "hooks:scoped-tests",
+      label: "Scoped tests",
+      description:
+        "before a command that would run a whole test suite (cargo, gradle, xcodebuild, swift, bun, vitest, jest, playwright, go, " +
+        "pytest, package scripts), stops it once and suggests the tests of what changed; the same command ending in `# full-suite` runs; " +
+        "projects with under 20 test files are left alone (Claude Code only); local, nothing leaves the machine",
+      probe: "project-brain scoped-tests",
+      strictOf: () => false,
+      load: async () => {
+        const m = await import("../hooks/claude-settings.js");
+        return { upsert: m.upsertScopedTestsHook, remove: m.removeScopedTestsHook };
       },
     }),
   ];

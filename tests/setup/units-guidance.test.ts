@@ -131,6 +131,7 @@ describe("guidance units", () => {
       "hooks:profile-sync",
       "hooks:report-contract",
       "hooks:routing",
+      "hooks:scoped-tests",
       "hooks:session-title",
       "hooks:skill-gate",
       "hooks:style-guard",

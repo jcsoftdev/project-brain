@@ -13,7 +13,7 @@ The whole Claude Code flow on one page (every piece, how to turn it off, what le
 | **Codebase memory** | Semantic search by meaning (LanceDB + Ollama embeddings), keyword search (BM25), and a structural graph from tree-sitter: symbols, callers, callees, blast radius, call paths, a ranked repo map. Structural and keyword search work with no model at all. | [MCP Tools](#mcp-tools), [Structural commands](#structural--lexical-commands-find-callers-callees-impact-trace-map-code) |
 | **Knowledge, the *why*** | An Open Knowledge Format bundle for decisions, constraints and traps, audited against the code graph so stale or broken knowledge fails CI. Module docs refresh from each commit. | [`okf`](#okf--knowledge-bundles-the-why-not-the-what) |
 | **Context economy** | Per-prompt retrieval injected by a hook, skill and tool suggestions, a context gate that drops injected text the prompt does not need, unused MCP servers pruned per project, `CLAUDE.md` sections moved into on-demand skills, and `stats` to see what each session cost. | [Context-economy units](#context-economy-units), [Skill suggestions](#skill-suggestions), [`stats`](#stats) |
-| **Guardrails** | Pre-edit guards for your coding rules and your architecture's layer boundaries, a commit check, model routing for delegated agents, and commit attribution control. | [Coding rules guard](#coding-rules-guard), [Architecture guard](#architecture-guard), [Model routing](#model-routing-for-sub-agents) |
+| **Guardrails** | Pre-edit guards for your coding rules and your architecture's layer boundaries, a nudge from whole test suites to the tests of what changed, a commit check, model routing for delegated agents, and commit attribution control. | [Coding rules guard](#coding-rules-guard), [Architecture guard](#architecture-guard), [Scoped tests](#scoped-tests), [Model routing](#model-routing-for-sub-agents) |
 | **Parallel work** | Worktrees with their own index (seeded from the main checkout), their own leased port, and `node_modules` cloned copy-on-write; finished worktrees are swept once merged. | [Worktree lifecycle](#worktree-lifecycle) |
 | **Host skills** | Skills that run inside the assistant on top of the MCP tools: project audit, design review, UX review, QA, video recording of a flow, commit messages, OKF writing. | [Host skills](#host-skills-setup-installs) |
 | **Claude Code terminal** | An activity pane (todos, commands, changes, agents, CI, filters), themes, readable-reply rules, session titles, and a shared headless browser. | [Claude TUI](#claude-tui) |
@@ -684,6 +684,25 @@ project-brain setup --with=hooks:build-turn
 ```
 
 **Opt out.** Deselect `hooks:build-turn` in `setup`.
+
+#### Scoped tests
+
+A whole test suite is rarely what a change needs, and instructions alone do not stop an agent from running one. This `PreToolUse` hook on `Bash` (Claude Code only) stops a command that would run a whole suite before it starts and suggests the tests of what changed. It is a suggestion with a way through: the same command ending in `# full-suite` runs. The message says to use that mark only when you asked for the full suite or right before a merge. The mark is a shell comment at the end, so allow rules that match how a command starts keep matching.
+
+It is **on by default**. A first `setup` ticks it, an existing install hears about it after an upgrade and adds it with `project-brain setup --new`, and it can be named:
+
+```bash
+project-brain setup --with=hooks:scoped-tests
+```
+
+- **Runners.** `cargo test` and `nextest`, Gradle `test` and `check`, `xcodebuild test`, `swift test`, `bun test`, Vitest, Jest, Playwright, `go test ./...`, pytest, `turbo run test`, and the `test` script of npm, pnpm, yarn and bun, also behind `npx`, `pnpm exec`, `uv run` or `python -m`.
+- **What passes.** A package, a file, a test name, or the runner's own changed-files option; a directory that holds less than 90% of the project's tests of that kind; `cargo test` outside a workspace root (unless it says `--workspace`); and any project with fewer than 20 tracked test files.
+- **What it suggests.** The runner's scoped form, filled in from git when there are at most eight targets: the changed test files, the tests named after changed sources, or the changed packages. It also reminds the agent to add direct dependents when a public API changed.
+- **When it cannot tell.** An unknown runner, a path built from a shell variable, a directory outside git, or any error lets the command run. Quoted text, comments and here-docs are not read as commands.
+
+With build turns on as well, both hooks may answer the same first call. One resend with both changes (the build-turn prefix and either the scoped form or the mark) runs. Local, nothing leaves the machine.
+
+**Opt out.** Deselect `hooks:scoped-tests` in `setup`.
 
 ### `init`
 

@@ -647,6 +647,21 @@ export function removeBuildTurnHook(existing: object | null): object {
   return { ...withAllowRule(base, BUILD_TURN_ALLOW_RULE, false), hooks };
 }
 
+const SCOPED_TESTS_COMMAND = "project-brain scoped-tests";
+
+export function upsertScopedTestsHook(existing: object | null): object {
+  return withHooks(existing, (hooks) =>
+    addGroup(hooks, "PreToolUse", SCOPED_TESTS_COMMAND, {
+      matcher: "Bash",
+      hooks: [{ type: "command", command: SCOPED_TESTS_COMMAND, timeout: 5 }],
+    })
+  );
+}
+
+export function removeScopedTestsHook(existing: object | null): object {
+  return withHooks(existing, (hooks) => dropGroups(hooks, "PreToolUse", [SCOPED_TESTS_COMMAND]));
+}
+
 const COMMIT_CHECK_COMMAND = "project-brain commit-check";
 
 /**
