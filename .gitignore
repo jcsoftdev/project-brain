@@ -22,3 +22,4 @@ ARCHIVE-REPORT-CONTENT.md
 .atl/
 .claude/
 *.bun-build
+*.tsbuildinfo
