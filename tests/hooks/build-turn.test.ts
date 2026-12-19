@@ -1,15 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { parseShellPid, takeBuildTurn } from "../../src/commands/build-turn.js";
+import { describe, expect, it } from "bun:test";
+import { sightTestPhase, type BuildProcess } from "../../src/commands/build-phase.js";
 import { removeBuildTurnHook, upsertBuildTurnHook } from "../../src/hooks/claude-settings.js";
 import {
   BUILD_TURN_ALLOW_RULE,
   BUILD_TURN_COMMAND_TIMEOUT_MS,
-  BUILD_TURN_PREFIX,
   buildTurnOutput,
+  buildTurnPrefix,
   isHeavyBuild,
+  type BuildTurnMachine,
 } from "../../src/hooks/build-turn.js";
 
 describe("isHeavyBuild", () => {
@@ -47,7 +45,8 @@ describe("isHeavyBuild", () => {
     "bun test tests/hooks",
     "cat gradle.properties",
     "swift --version",
-    `${BUILD_TURN_PREFIX}cargo build`,
+    `${buildTurnPrefix(8)}cargo build`,
+    "rg 'x' src \\\n  cargo build",
     "cargo run --bin server",
     "cargo r",
     "./gradlew bootRun",
@@ -63,45 +62,56 @@ describe("isHeavyBuild", () => {
 });
 
 describe("buildTurnOutput", () => {
+  const machine: BuildTurnMachine = { budget: 16, environmentJobs: undefined, configuredJobs: async () => 8 };
   const bash = (command: string, permission_mode = "default") => ({
     tool_name: "Bash",
     permission_mode,
     tool_input: { command, description: "build", timeout: 600_000 },
   });
 
-  it("raises a short timeout to cover the wait and keeps a longer one", () => {
-    const short = buildTurnOutput({ tool_name: "Bash", tool_input: { command: "cargo build", timeout: 120_000 } }) as {
+  it("raises a short timeout to cover the wait and keeps a longer one", async () => {
+    const short = (await buildTurnOutput({ tool_name: "Bash", tool_input: { command: "cargo build", timeout: 120_000 } }, machine)) as {
       hookSpecificOutput: { updatedInput: { timeout: number } };
     };
     expect(short.hookSpecificOutput.updatedInput.timeout).toBe(BUILD_TURN_COMMAND_TIMEOUT_MS);
-    const none = buildTurnOutput({ tool_name: "Bash", tool_input: { command: "cargo build" } }) as {
+    const none = (await buildTurnOutput({ tool_name: "Bash", tool_input: { command: "cargo build" } }, machine)) as {
       hookSpecificOutput: { updatedInput: { timeout: number } };
     };
     expect(none.hookSpecificOutput.updatedInput.timeout).toBe(BUILD_TURN_COMMAND_TIMEOUT_MS);
   });
 
-  it("prefixes a heavy build and keeps every other input field", () => {
-    expect(buildTurnOutput(bash("cargo test -p core"))).toEqual({
+  it("prefixes a heavy build with its cost and keeps every other input field", async () => {
+    expect(await buildTurnOutput(bash("cargo test -p core"), machine)).toEqual({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        updatedInput: { command: `${BUILD_TURN_PREFIX}cargo test -p core`, description: "build", timeout: 600_000 },
+        updatedInput: { command: "project-brain build-turn --pid $$ --cores 8; cargo test -p core", description: "build", timeout: 600_000 },
       },
     });
   });
 
-  it("asks for a resend with the prefix in auto mode instead of rewriting", () => {
-    const output = buildTurnOutput(bash("./gradlew build", "auto")) as {
+  it.each([
+    ["cargo test && cargo clippy", "project-brain build-turn --pid $$ --cores 8 --until-exit; "],
+    ["cargo build -j 3 & cargo test -j 4", "project-brain build-turn --pid $$ --cores 7 --until-exit; "],
+    ["cd a && cargo test | tail", "project-brain build-turn --pid $$ --cores 8; "],
+  ])("keeps the cores until the shell exits only when several builds share it: %s", async (command, prefix) => {
+    expect(await buildTurnOutput(bash(command), machine)).toMatchObject({
+      hookSpecificOutput: { updatedInput: { command: prefix + command } },
+    });
+  });
+
+  it("asks for a resend with the prefix in auto mode instead of rewriting", async () => {
+    const output = (await buildTurnOutput(bash("./gradlew build", "auto"), machine)) as {
       hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string };
     };
     expect(output.hookSpecificOutput.permissionDecision).toBe("deny");
-    expect(output.hookSpecificOutput.permissionDecisionReason.endsWith(BUILD_TURN_PREFIX)).toBe(true);
+    expect(output.hookSpecificOutput.permissionDecisionReason.endsWith(buildTurnPrefix(16))).toBe(true);
   });
 
-  it("passes light commands, other tools and malformed payloads unchanged", () => {
-    expect(buildTurnOutput(bash("ls"))).toBeNull();
-    expect(buildTurnOutput({ tool_name: "Read", tool_input: { command: "cargo build" } })).toBeNull();
-    expect(buildTurnOutput({ tool_name: "Bash", tool_input: { command: 3 } })).toBeNull();
-    expect(buildTurnOutput(null)).toBeNull();
+  it("passes light commands, other tools and malformed payloads unchanged", async () => {
+    expect(await buildTurnOutput(bash("ls"), machine)).toBeNull();
+    expect(await buildTurnOutput({ tool_name: "Read", tool_input: { command: "cargo build" } }, machine)).toBeNull();
+    expect(await buildTurnOutput({ tool_name: "Bash", tool_input: { command: 3 } }, machine)).toBeNull();
+    expect(await buildTurnOutput(null, machine)).toBeNull();
   });
 });
 
@@ -123,60 +133,62 @@ describe("build-turn hook settings", () => {
   });
 });
 
-describe("takeBuildTurn", () => {
-  let dataDir: string;
-  const sleepers: Bun.Subprocess[] = [];
-  const liveShell = () => {
-    const proc = Bun.spawn(["sleep", "30"]);
-    sleepers.push(proc);
-    return proc;
-  };
+const SHELL = 100;
+const CARGO = 200;
+const HASH = "cde9c33ecb56bce2";
+const TEST_BINARY = `/w/target/debug/build/term-ui/${HASH}/out/list_memory-${HASH}`;
+const LEGACY_TEST_BINARY = `/w/target/debug/deps/list_memory-${HASH}`;
 
-  beforeEach(async () => {
-    dataDir = await mkdtemp(join(tmpdir(), "pb-build-turn-"));
-  });
-  afterEach(async () => {
-    for (const proc of sleepers.splice(0)) proc.kill();
-    await rm(dataDir, { recursive: true, force: true });
-  });
+const row = (pid: number, ppid: number, comm: string): BuildProcess => ({ pid, ppid, comm });
+const shellRunning = (...rows: BuildProcess[]) => [row(SHELL, 1, "/bin/zsh"), row(101, 1, "rustc"), ...rows];
+const cargoRunning = (...children: string[]) =>
+  shellRunning(row(CARGO, SHELL, "cargo"), ...children.map((comm, i) => row(300 + i, CARGO, comm)));
 
-  it("waits while another live shell holds the turn and takes it once that shell exits", async () => {
-    const first = liveShell();
-    const second = liveShell();
-    const lines: string[] = [];
-    expect(await takeBuildTurn(first.pid, { dataDir })).toBe("taken");
-
-    let settled = false;
-    const waiting = takeBuildTurn(second.pid, { dataDir, pollMs: 20, log: (l) => lines.push(l) }).then((outcome) => {
-      settled = true;
-      return outcome;
-    });
-    await Bun.sleep(150);
-    expect(settled).toBe(false);
-    expect(lines.join("\n")).toContain(`shell pid ${first.pid}`);
-
-    first.kill();
-    await first.exited;
-    expect(await waiting).toBe("taken");
+describe("sightTestPhase", () => {
+  it.each<[string, BuildProcess[]]>([
+    ["cargo's build-dir layout", cargoRunning(TEST_BINARY)],
+    ["cargo's deps layout", cargoRunning(LEGACY_TEST_BINARY)],
+    ["a test binary with helpers of its own", [...cargoRunning(TEST_BINARY), row(400, 300, "/bin/zsh")]],
+    ["cargo under a wrapper", shellRunning(row(150, SHELL, "cargo-llvm-cov"), row(CARGO, 150, "cargo"), row(300, CARGO, TEST_BINARY))],
+  ])("sees the test phase with %s", (_name, rows) => {
+    expect(sightTestPhase(rows, SHELL, null)).toEqual({ runnerPid: CARGO, polls: 1 });
   });
 
-  it("lets the holding shell take the turn again", async () => {
-    const shell = liveShell();
-    expect(await takeBuildTurn(shell.pid, { dataDir })).toBe("taken");
-    expect(await takeBuildTurn(shell.pid, { dataDir, maxWaitMs: 0 })).toBe("taken");
+  it("sees the test phase when the shell replaced itself with cargo", () => {
+    const rows = [row(SHELL, 1, "cargo"), row(300, SHELL, TEST_BINARY)];
+    expect(sightTestPhase(rows, SHELL, null)).toEqual({ runnerPid: SHELL, polls: 1 });
   });
 
-  it("gives up after the maximum wait so the build still runs", async () => {
-    const holder = liveShell();
-    const lines: string[] = [];
-    await takeBuildTurn(holder.pid, { dataDir });
-    expect(await takeBuildTurn(liveShell().pid, { dataDir, pollMs: 10, maxWaitMs: 50, log: (l) => lines.push(l) })).toBe("gave-up");
-    expect(lines.at(-1)).toContain("building anyway");
+  it.each<[string, BuildProcess[]]>([
+    ["no cargo yet", shellRunning()],
+    ["cargo resolving dependencies or waiting for its target directory", cargoRunning()],
+    ["rustc", cargoRunning("/usr/lib/rustlib/bin/rustc")],
+    ["rustdoc compiling doc tests", cargoRunning("rustdoc")],
+    ["clippy", cargoRunning("clippy-driver")],
+    ["a build script in the build-dir layout", cargoRunning(`/w/target/debug/build/ring/${HASH}/out/build_script_build`)],
+    ["a build script in the deps layout", cargoRunning(`/w/target/debug/build/ring-${HASH}/build-script-build`)],
+    ["a hashed build script", cargoRunning(`/w/target/debug/build/ring/${HASH}/out/build_script_build-${HASH}`)],
+    ["a test binary while a linker runs", cargoRunning(TEST_BINARY, "/usr/bin/ld")],
+    ["a test that compiles", [...cargoRunning(TEST_BINARY), row(400, 300, "/usr/bin/clang-18")]],
+    ["a second cargo that has not started compiling", [...cargoRunning(TEST_BINARY), row(201, SHELL, "cargo")]],
+    ["gradle beside the tests", [...cargoRunning(TEST_BINARY), row(201, SHELL, "/usr/bin/java")]],
+    ["gradle alone", shellRunning(row(CARGO, SHELL, "/usr/bin/java"))],
+    ["xcodebuild", shellRunning(row(CARGO, SHELL, "/usr/bin/xcodebuild"))],
+    ["swift test", shellRunning(row(CARGO, SHELL, "/usr/bin/swift-test"), row(300, CARGO, "/usr/bin/xctest"))],
+    ["a test binary cargo did not start", shellRunning(row(300, SHELL, TEST_BINARY))],
+    ["a holder missing from the table", [row(CARGO, 1, "cargo"), row(300, CARGO, TEST_BINARY)]],
+  ])("does not see it with %s", (_name, rows) => {
+    expect(sightTestPhase(rows, SHELL, null)).toBeNull();
   });
 
-  it("reads the shell pid from --pid and rejects anything else", () => {
-    expect(parseShellPid(["--pid", "4242"])).toBe(4242);
-    expect(parseShellPid(["--pid", "$$"])).toBeNull();
-    expect(parseShellPid([])).toBeNull();
+  it("keeps counting between two test binaries of the same cargo", () => {
+    const first = sightTestPhase(cargoRunning(TEST_BINARY), SHELL, null);
+    expect(sightTestPhase(cargoRunning(), SHELL, first)).toEqual({ runnerPid: CARGO, polls: 2 });
+  });
+
+  it("starts over when cargo compiles again or another cargo follows", () => {
+    const seen = { runnerPid: CARGO, polls: 2 };
+    expect(sightTestPhase(cargoRunning("rustc"), SHELL, seen)).toBeNull();
+    expect(sightTestPhase(shellRunning(row(201, SHELL, "cargo")), SHELL, seen)).toBeNull();
   });
 });

@@ -221,8 +221,9 @@ Commands:
                          added lines mostly didn't survive to HEAD, per git blame)
   health             Check system health and staleness
   search "<query>"   Search indexed context (used by hooks); prints compact results
-  build-turn --pid <shell pid>
-                     Wait for the machine-wide build turn, then hold it until that shell exits
+  build-turn --pid <shell pid> [--cores <n>] [--until-exit]
+                     Wait for free build cores on this machine (default: all of them), then hold them
+                       until cargo finishes compiling or that shell exits (--until-exit: only then)
                        (prefixed to heavy builds by the opt-in hooks:build-turn unit)
   suggest --stdin    Skill/tool suggestion hook (UserPromptSubmit, global; works in any directory)
                        --agent   read a delegation (prompt, description, cwd) and print the skills it needs

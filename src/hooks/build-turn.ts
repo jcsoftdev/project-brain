@@ -1,10 +1,12 @@
-export const BUILD_TURN_PREFIX = "project-brain build-turn --pid $$; ";
+import { availableParallelism } from "node:os";
+import { buildCost, configuredCargoJobs, type HeavyBuild, type JobsSources } from "../commands/build-cost.js";
+import { COMMAND_START, directoryAt, ENV_ASSIGNMENTS, segmentAfter, withQuotedTextMasked, WRAPPERS } from "./shell-command.js";
+
+export const buildTurnPrefix = (cores: number, untilExit = false): string =>
+  `project-brain build-turn --pid $$ --cores ${cores}${untilExit ? " --until-exit" : ""}; `;
 export const BUILD_TURN_ALLOW_RULE = "Bash(project-brain build-turn:*)";
 export const BUILD_TURN_COMMAND_TIMEOUT_MS = 600_000;
 
-const COMMAND_START = String.raw`(?:^|[;&|({\n]|\$\()\s*`;
-const ENV_ASSIGNMENTS = String.raw`(?:env\s+)?(?:\w+=\S*\s+)*`;
-const WRAPPERS = String.raw`(?:(?:timeout|nice|time|command|exec|caffeinate)\s+(?:-\S+\s+)*(?:\d\S*\s+)?)*`;
 const CARGO_FLAGS = String.raw`(?:\+\S+\s+)?(?:-\S+\s+(?:[^-\s]\S*\s+)?)*`;
 const CARGO_COMPILE = String.raw`cargo\s+${CARGO_FLAGS}(?:build|b|test|t|check|c|clippy|bench|nextest|doc|install|llvm-cov)\b`;
 const GRADLE = String.raw`(?:\S*\/)?gradlew\b|gradle\b`;
@@ -14,35 +16,43 @@ const HEAVY_BUILD = new RegExp(
   "g",
 );
 const GRADLE_WITHOUT_COMPILE = /(?:\bbootRun\b|(?:^|\s|:)run\b|--continuous\b|\s-t\b|--stop\b|--version\b|--status\b)/;
-const SEGMENT_END = /[;&|\n)]/;
-
-const HERE_DOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\s|$)/g;
-const SINGLE_QUOTED = /'[^']*'/g;
-const DOUBLE_QUOTED = /"(?:\\.|[^"\\])*"/g;
+const CARGO_JOBS_VALUE = String.raw`CARGO_BUILD_JOBS=([^\s;&|)]+)`;
+const OWN_CARGO_JOBS = new RegExp(`(?<![\\w=])${CARGO_JOBS_VALUE}`, "g");
+const EXPORTED_CARGO_JOBS = new RegExp(`${COMMAND_START}export\\s+(?:[^\\s;&|]+\\s+)*?${CARGO_JOBS_VALUE}`, "g");
+const BACKGROUND_OPERATOR = /(?<![&|<>])&(?![&>])/g;
 
 const RESEND_WITH =
-  "Auto mode refuses a command a hook rewrites. This one is a heavy build, and heavy builds take turns across " +
-  "every session on this machine so they never oversubscribe its cores. Send the same command again, starting " +
-  `with this prefix verbatim, and with a timeout of ${BUILD_TURN_COMMAND_TIMEOUT_MS} ms (it waits for the turn, then runs your command unchanged):`;
+  "Auto mode refuses a command a hook rewrites. This one is a heavy build, and heavy builds share the cores of this " +
+  "machine across every session so they never oversubscribe them. Send the same command again, starting " +
+  `with this prefix verbatim, and with a timeout of ${BUILD_TURN_COMMAND_TIMEOUT_MS} ms (it waits for free cores, then runs your command unchanged):`;
 
-function withoutQuotedText(command: string): string {
-  return command.replace(HERE_DOC, "").replace(SINGLE_QUOTED, "''").replace(DOUBLE_QUOTED, '""');
+function inlineCargoJobs(ownPrefix: string, before: string): string | null {
+  const assignments = [...before.matchAll(EXPORTED_CARGO_JOBS), ...ownPrefix.matchAll(OWN_CARGO_JOBS)];
+  return assignments.at(-1)?.[1] ?? null;
 }
 
-function segmentAfter(command: string, from: number): string {
-  const rest = command.slice(from);
-  const end = rest.search(SEGMENT_END);
-  return end === -1 ? rest : rest.slice(0, end);
+export function heavyBuilds(command: string, cwd: string): HeavyBuild[] {
+  if (command.includes("project-brain build-turn")) return [];
+  const code = withQuotedTextMasked(command);
+  return [...code.matchAll(HEAVY_BUILD)].flatMap((match): HeavyBuild[] => {
+    const end = match.index + match[0].length;
+    const rest = segmentAfter(code, end);
+    const { cargo, gradle } = match.groups ?? {};
+    if (gradle && GRADLE_WITHOUT_COMPILE.test(rest)) return [];
+    return [
+      {
+        tool: cargo ? "cargo" : gradle ? "gradle" : "apple",
+        arguments: (cargo ?? "") + rest,
+        inlineJobs: inlineCargoJobs(match[0], code.slice(0, match.index)),
+        directory: directoryAt(command, code, match.index, cwd),
+        backgroundBranch: [...code.slice(0, end).matchAll(BACKGROUND_OPERATOR)].length,
+      },
+    ];
+  });
 }
 
 export function isHeavyBuild(command: string): boolean {
-  if (command.includes("project-brain build-turn")) return false;
-  const code = withoutQuotedText(command);
-  for (const match of code.matchAll(HEAVY_BUILD)) {
-    if (!match.groups?.gradle) return true;
-    if (!GRADLE_WITHOUT_COMPILE.test(segmentAfter(code, (match.index ?? 0) + match[0].length))) return true;
-  }
-  return false;
+  return heavyBuilds(command, "/").length > 0;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -53,17 +63,30 @@ function commandTimeout(current: unknown): number {
   return typeof current === "number" && current > BUILD_TURN_COMMAND_TIMEOUT_MS ? current : BUILD_TURN_COMMAND_TIMEOUT_MS;
 }
 
-export function buildTurnOutput(payload: unknown): object | null {
+export interface BuildTurnMachine extends JobsSources {
+  budget: number;
+}
+
+const thisMachine = (): BuildTurnMachine => ({
+  budget: availableParallelism(),
+  environmentJobs: process.env.CARGO_BUILD_JOBS,
+  configuredJobs: configuredCargoJobs,
+});
+
+export async function buildTurnOutput(payload: unknown, machine: BuildTurnMachine = thisMachine()): Promise<object | null> {
   if (!isPlainObject(payload) || payload.tool_name !== "Bash") return null;
   const input = payload.tool_input;
-  if (!isPlainObject(input) || typeof input.command !== "string" || !isHeavyBuild(input.command)) return null;
+  if (!isPlainObject(input) || typeof input.command !== "string") return null;
+  const builds = heavyBuilds(input.command, typeof payload.cwd === "string" ? payload.cwd : process.cwd());
+  if (builds.length === 0) return null;
+  const prefix = buildTurnPrefix(await buildCost(builds, machine.budget, machine), builds.length > 1);
 
   if (payload.permission_mode === "auto") {
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
-        permissionDecisionReason: `${RESEND_WITH}\n\n${BUILD_TURN_PREFIX}`,
+        permissionDecisionReason: `${RESEND_WITH}\n\n${prefix}`,
       },
     };
   }
@@ -71,7 +94,7 @@ export function buildTurnOutput(payload: unknown): object | null {
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
-      updatedInput: { ...input, command: BUILD_TURN_PREFIX + input.command, timeout: commandTimeout(input.timeout) },
+      updatedInput: { ...input, command: prefix + input.command, timeout: commandTimeout(input.timeout) },
     },
   };
 }

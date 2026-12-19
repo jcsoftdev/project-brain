@@ -819,9 +819,9 @@ export function guidanceUnits(): SetupUnit[] {
       id: "hooks:build-turn",
       label: "Build turns",
       description:
-        "heavy builds (cargo build/test/check/clippy/run, gradle, xcodebuild, swift build/test) take turns across every " +
-        "Claude Code session on this machine, so two never oversubscribe its cores; the hook prefixes the command with " +
-        "`project-brain build-turn`, which waits for the turn (in auto mode it asks the agent to resend with that prefix); " +
+        "heavy builds (cargo build/test/check/clippy, gradle, xcodebuild, swift build/test) share this machine's cores across " +
+        "every Claude Code session: builds that fit together run together, the rest wait in order; the hook prefixes the command with " +
+        "`project-brain build-turn`, which waits for free cores (in auto mode it asks the agent to resend with that prefix); " +
         "local, nothing leaves the machine",
       probe: "project-brain build-turn-hook",
       strictOf: () => false,
