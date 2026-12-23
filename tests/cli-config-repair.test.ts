@@ -66,10 +66,10 @@ describe("CLI preamble repairs stale host configs", () => {
       transport: "stdio",
     });
 
-    expect(stderr).toContain("fixed the MCP launch command");
+    expect(stderr).toContain("fixed the MCP server entry");
     // `serve` reaches this same preamble and stdout is its JSON-RPC channel —
     // a single stray byte there corrupts the protocol.
-    expect(stdout).not.toContain("fixed the MCP launch command");
+    expect(stdout).not.toContain("fixed the MCP server entry");
   }, 30_000);
 
   it("stays silent and byte-identical on an already-correct config", async () => {
@@ -86,7 +86,7 @@ describe("CLI preamble repairs stale host configs", () => {
 
     const { stderr } = await runCli();
 
-    expect(stderr).not.toContain("fixed the MCP launch command");
+    expect(stderr).not.toContain("fixed the MCP server entry");
     expect(await Bun.file(configPath).text()).toBe(original);
   }, 30_000);
 
@@ -99,7 +99,7 @@ describe("CLI preamble repairs stale host configs", () => {
 
     const { stderr } = await runCli(false);
 
-    expect(stderr).not.toContain("fixed the MCP launch command");
+    expect(stderr).not.toContain("fixed the MCP server entry");
     expect(await Bun.file(configPath).text()).toBe(original);
   }, 30_000);
 

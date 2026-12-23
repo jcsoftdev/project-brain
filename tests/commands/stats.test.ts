@@ -221,7 +221,7 @@ describe("project-brain stats", () => {
     const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     expect(await proc.exited).toBe(0);
     expect(stdout).toContain("project-brain stats: last 1 days, all projects");
-    expect(stderr).not.toContain("fixed the MCP launch command");
+    expect(stderr).not.toContain("fixed the MCP server entry");
     expect(await readFile(claudeJson, "utf-8")).toBe(broken);
   }, 30_000);
 

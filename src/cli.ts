@@ -134,7 +134,7 @@ if (!SKIPS_PREAMBLE.includes(command as string) && !WANTS_HELP) {
       const repaired = await repairAllConfigs();
       if (repaired.length > 0) {
         console.error(
-          `  project-brain: fixed the MCP launch command for ${repaired.join(", ")} — restart to reconnect`
+          `  project-brain: fixed the MCP server entry for ${repaired.join(", ")} — restart to reconnect`
         );
       }
     } catch {

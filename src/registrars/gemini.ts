@@ -3,9 +3,11 @@ import { homedir } from "node:os";
 import { writeSection } from "../rules/section-marker.js";
 import { readWrittenRoutingVersion, writeRoutingSection } from "./routing-section.js";
 import { DEFAULT_HOST_MODELS } from "../constants.js";
-import type { AIToolRegistrar, RoutingDescriptor } from "./types.js";
-import { upsertJsonConfig, mergeServerEntry } from "./json-config.js";
+import type { AIToolRegistrar, McpConfigTarget, RoutingDescriptor } from "./types.js";
+import { upsertJsonConfig, mergeServerEntry, withoutKeys } from "./json-config.js";
 import { resolveBinary } from "../env/resolve-binary.js";
+
+const KEYS_GEMINI_REJECTS = ["transport"] as const;
 
 export class GeminiRegistrar implements AIToolRegistrar {
   name = "Gemini CLI";
@@ -22,12 +24,19 @@ export class GeminiRegistrar implements AIToolRegistrar {
   async register(serverPath: string): Promise<void> {
     await upsertJsonConfig(join(this.baseDir, "settings.json"), (config) => {
       config.mcpServers ??= {};
-      config.mcpServers["project-brain"] = mergeServerEntry(config.mcpServers["project-brain"], serverPath);
+      config.mcpServers["project-brain"] = withoutKeys(
+        mergeServerEntry(config.mcpServers["project-brain"], serverPath),
+        KEYS_GEMINI_REJECTS
+      );
     });
   }
 
-  mcpConfigTarget(): { path: string; containerKey: string } {
-    return { path: join(this.baseDir, "settings.json"), containerKey: "mcpServers" };
+  mcpConfigTarget(): McpConfigTarget {
+    return {
+      path: join(this.baseDir, "settings.json"),
+      containerKey: "mcpServers",
+      rejectedKeys: KEYS_GEMINI_REJECTS,
+    };
   }
 
   rulesFilePath(): string {

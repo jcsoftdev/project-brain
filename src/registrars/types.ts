@@ -25,6 +25,12 @@ export interface RoutingDescriptor {
   models: HostRoutingModels;
 }
 
+export interface McpConfigTarget {
+  path: string;
+  containerKey: string;
+  rejectedKeys?: readonly string[];
+}
+
 /** Strategy interface for registering project-brain in an AI tool. */
 export interface AIToolRegistrar {
   /** Display name for CLI output (e.g. "Claude Code"). */
@@ -57,7 +63,7 @@ export interface AIToolRegistrar {
    * Must agree with where `register()` writes; a drift here makes the repair
    * silently no-op, which is the one failure mode the user cannot see.
    */
-  mcpConfigTarget?(): { path: string; containerKey: string };
+  mcpConfigTarget?(): McpConfigTarget;
 
   /**
    * Path of the rules file `writeRules` writes into, for the setup unit that
