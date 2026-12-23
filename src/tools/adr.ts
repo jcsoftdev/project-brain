@@ -4,6 +4,8 @@ import type { ToolDeps } from "../types.js";
 import { jsonResult, type ToolResult } from "./format.js";
 import { toolAnnotations } from "../constants.js";
 import { handleIngest } from "./ingest.js";
+import { PROJECT_ARG } from "./graph-scope.js";
+import { withOwnProject } from "./own-project.js";
 
 export interface AdrArgs {
   project: string;
@@ -57,7 +59,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "Create or list Architecture Decision Records. Append-only: supersede by creating a new ADR with supersedes:<slug>.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
         action: z.enum(["create", "list"]).describe("Action to perform"),
         title: z.string().optional().describe("ADR title (required for create)"),
         context: z.string().optional().describe("Context section (required for create)"),
@@ -81,6 +83,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("manage_adr") ?? { idempotentHint: true, openWorldHint: false },
     },
-    async (args) => handleAdr(args as AdrArgs, deps)
+    async (args) => handleAdr(withOwnProject(args, deps), deps)
   );
 }

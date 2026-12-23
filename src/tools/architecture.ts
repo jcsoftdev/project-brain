@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ToolDeps } from "../types.js";
 import { toolAnnotations } from "../constants.js";
 import { jsonResult, type ToolResult } from "./format.js";
+import { withOwnProject } from "./own-project.js";
 
 /** Error result when the server has no project root configured (no local repo to inspect). */
 function projectRootUnavailable(): ToolResult {
@@ -32,7 +33,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "One-call project summary: detected tech stack, indexed modules, chunk count, and symbol count. Use to orient before drilling into search_context or the structural tools.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: z.string().optional().describe("Project identifier. Omit for the project this server was started in."),
       },
       outputSchema: {
         stack: z.object({
@@ -47,6 +48,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("get_architecture"),
     },
-    async (args) => handleArchitecture(args, deps)
+    async (args) => handleArchitecture(withOwnProject(args, deps), deps)
   );
 }

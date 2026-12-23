@@ -9,6 +9,7 @@ import { readSyncStatus } from "../commands/sync-status.js";
 import { HOOK_TIMEOUT_MS } from "../commands/search.js";
 import { probeReranker } from "../rerank/probe.js";
 import type { InstalledVersionProbe } from "../server/supervisor-version.js";
+import { withOwnProject } from "./own-project.js";
 
 /** Handle check_health logic (exported for testing). */
 export async function handleHealth(
@@ -66,7 +67,7 @@ export function register(server: McpServer, deps: ToolDeps, installedVersion?: I
     {
       description: "Check embedding service + index status. Run when search_context returns empty/weak results to diagnose a down Ollama or stale/missing index.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: z.string().optional().describe("Project identifier. Omit for the project this server was started in."),
       },
       outputSchema: {
         store: z.string(),
@@ -115,6 +116,6 @@ export function register(server: McpServer, deps: ToolDeps, installedVersion?: I
       },
       annotations: toolAnnotations("check_health"),
     },
-    async (args) => handleHealth(args, deps, installedVersion)
+    async (args) => handleHealth(withOwnProject(args, deps), deps, installedVersion)
   );
 }

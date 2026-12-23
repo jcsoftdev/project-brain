@@ -4,6 +4,8 @@ import type { ToolDeps } from "../types.js";
 import { jsonResult, type ToolResult } from "./format.js";
 import { toolAnnotations } from "../constants.js";
 import type { SyncProgress } from "../commands/sync.js";
+import { sanitizeProject } from "../store/table-name.js";
+import { withOwnProject } from "./own-project.js";
 
 type RunSyncFn = typeof import("../commands/sync.js").runSync;
 
@@ -27,6 +29,15 @@ export async function handleSyncProject(
   runSyncImpl?: RunSyncFn
 ): Promise<ToolResult> {
   if (!deps.projectRoot) return projectRootUnavailable();
+  if (deps.projectId && sanitizeProject(args.project) !== sanitizeProject(deps.projectId)) {
+    return jsonResult(
+      {
+        error: `sync_project only supports the server's own project ("${deps.projectId}"); got "${args.project}"`,
+        code: "PROJECT_MISMATCH",
+      },
+      true
+    );
+  }
 
   const runSync = runSyncImpl ?? (await import("../commands/sync.js")).runSync;
   const token = extra?._meta?.progressToken;
@@ -67,7 +78,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     "sync_project",
     {
       description: "Re-index changed files now (incremental, hash-gated). Streams progress when the client provides a progressToken. Can take minutes on a large cold repo.",
-      inputSchema: { project: z.string().describe("Project identifier") },
+      inputSchema: { project: z.string().optional().describe("Must match the server's own project id, if given.") },
       outputSchema: {
         ingested: z.number(),
         skipped: z.number(),
@@ -78,9 +89,10 @@ export function register(server: McpServer, deps: ToolDeps): void {
         embedFailed: z.number(),
         embedFailedSources: z.array(z.string()).optional(),
         error: z.string().optional(),
+        code: z.string().optional(),
       },
       annotations: toolAnnotations("sync_project"),
     },
-    async (args, extra) => handleSyncProject(args, deps, extra as any)
+    async (args, extra) => handleSyncProject(withOwnProject(args, deps), deps, extra as any)
   );
 }

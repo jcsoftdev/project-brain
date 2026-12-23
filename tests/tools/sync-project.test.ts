@@ -8,6 +8,19 @@ describe("sync_project", () => {
     expect((r.structuredContent as any).code).toBe("PROJECT_ROOT_UNAVAILABLE");
   });
 
+  it("refuses another project instead of writing this repo's files into its index", async () => {
+    let ran = false;
+    const deps = { projectRoot: "/tmp/x", projectId: "my-app", store: {}, embeddings: {}, graph: {} } as any;
+    const run = (async () => { ran = true; return {}; }) as any;
+
+    const refused = await handleSyncProject({ project: "other" }, deps, undefined, run);
+    expect((refused.structuredContent as any).code).toBe("PROJECT_MISMATCH");
+    expect(ran).toBe(false);
+
+    expect((await handleSyncProject({ project: "my_app" }, deps, undefined, run)).isError).toBeUndefined();
+    expect(ran).toBe(true);
+  });
+
   it("runs an injected runSync and forwards progress when a token exists", async () => {
     const notifications: any[] = [];
     const extra = {
