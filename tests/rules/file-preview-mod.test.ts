@@ -32,6 +32,7 @@ import {
   privateDirArgv,
   readOnceArgv,
   readOnlyNvimArgv,
+  scratchpadRoot,
   secretInContent,
   shQuote,
   socketDirs,
@@ -186,6 +187,19 @@ describe("checkTarget", () => {
 
   it("refuses everything when no root is left", () => {
     expect(checkTarget(facts(join(root, "src", "a.ts"), []))).toEqual({ ok: false, reason: "no project root to preview from (home and / are never one)" });
+  });
+
+  it("takes a file of a Claude Code scratchpad, but nothing else under the temporary folder", () => {
+    const shot = "/private/tmp/claude-501/s/169228412665/scratchpad/email-preview.png";
+    expect(scratchpadRoot(shot)).toBe("/private/tmp/claude-501/s/169228412665/scratchpad");
+    expect(scratchpadRoot("/tmp/claude-501/-Users-me-app/0b1c/scratchpad/a/b.md")).toBe("/tmp/claude-501/-Users-me-app/0b1c/scratchpad");
+    const at = (real: string) => checkTarget({ spelled: real, real, kind: "file", roots: [root, scratchpadRoot(real)].filter((dir) => dir !== undefined) });
+    expect(at(shot)).toEqual({ ok: true, real: shot });
+    expect(at("/private/tmp/claude-501/s/1/scratchpad/.env").ok).toBe(false);
+    for (const path of ["/private/tmp/claude-501/s/1/tasks/x.output", "/private/tmp/other/scratchpad/a.png", "/Users/me/tmp/claude-501/s/1/scratchpad/a.png"]) {
+      expect(scratchpadRoot(path)).toBeUndefined();
+      expect(at(path)).toEqual({ ok: false, reason: "outside the project roots" });
+    }
   });
 
   it("never takes home or / as a root", () => {

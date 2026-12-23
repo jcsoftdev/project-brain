@@ -184,6 +184,10 @@ export const isForbiddenRoot = (real: string, home: string | undefined): boolean
   return trimmed === '' || (home !== undefined && home !== '' && trimmed === home.replace(/\/+$/, ''))
 }
 
+const SCRATCHPAD = /^((?:\/private)?\/tmp\/claude-\d+\/(?:[^/]+\/)+?scratchpad)\//
+
+export const scratchpadRoot = (real: string): string | undefined => SCRATCHPAD.exec(real)?.[1]
+
 export type PathFacts = {
   spelled: string
   real: string | undefined

@@ -34,6 +34,7 @@ import {
   privateDirArgv,
   readOnceArgv,
   readOnlyNvimArgv,
+  scratchpadRoot,
   socketDirs,
   splitRoots,
   supacodeTabArgv,
@@ -108,6 +109,8 @@ const resolveTarget = async ($: Api, env: Env, spelled: string): Promise<Resolve
   const roots = await projectDirs($, env)
   const absolute = absoluteOf(spelled, await $.session.cwd())
   const stat = await $.fs.stat(absolute, { resolve: true }).catch(() => undefined)
+  const scratchpad = scratchpadRoot(stat?.realPath ?? '')
+  if (scratchpad !== undefined) roots.push(scratchpad)
   const verdict = checkTarget({ spelled: absolute, real: stat?.realPath, kind: stat?.kind, roots })
   if (!verdict.ok) return verdict.reason
   return { real: verdict.real, size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0, kind: kindOf(verdict.real) }
