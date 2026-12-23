@@ -21,6 +21,7 @@ interface NotifyModule {
   projectLabel(place: { root: string; repoRoot?: string; top?: string; branch?: string }): string;
   sessionTitleOf(found: string): string | undefined;
   engineText(notice: Notice): string;
+  jtermNotifyArgv(session: string, notice: Notice): string[];
   osNotifyArgv(kind: "darwin" | "linux" | "other", notice: Notice): string[] | undefined;
 }
 
@@ -212,6 +213,12 @@ describe("channels", () => {
   it("the engine's channel gets one line", () => {
     expect(notify.engineText(notice)).toBe("Arreglar \\ algo — ✓ Terminó · 6m 34s | y 1 más");
     expect(notify.engineText({ title: "t", body: ["a", "b"] })).toBe("a | b");
+  });
+
+  it("jterm gets the session to go back to and one line that cannot be read as a flag", () => {
+    expect(notify.jtermNotifyArgv("7", { title: "repo", body: ["--fast terminó"] })).toEqual([
+      "jt", "notify", "--session", "7", "--title", "repo", "--", "--fast terminó",
+    ]);
   });
 
   it("other systems have no command", () => {
