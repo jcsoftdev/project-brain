@@ -272,6 +272,23 @@ jobs:
             exit 1
           fi
 
+          for LOAD in first cached; do
+            set +e
+            SOUT="$("$BIN" __store-selftest 2>&1)"
+            SSTATUS=$?
+            set -e
+            echo "store_exit=$SSTATUS ($LOAD load)"
+            echo "$SOUT"
+            if [ "$SSTATUS" -ne 0 ] || ! echo "$SOUT" | grep -Eq 'STORE_OK 4'; then
+              echo "::error::native binary smoke did NOT emit STORE_OK 4 on the $LOAD load — LanceDB is dead in this binary"
+              exit 1
+            fi
+          done
+          if ! ls "$HOME"/.project-brain/native/lancedb.*.node; then
+            echo "::error::the LanceDB library was not cached — the binary embeds none or more than one"
+            exit 1
+          fi
+
       - name: Upload binary to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3

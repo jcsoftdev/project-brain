@@ -45,6 +45,7 @@ const SKIPS_PREAMBLE = [
   "__update-check",
   "__parse-selftest",
   "__extract-selftest",
+  "__store-selftest",
   "--version",
   "-v",
   // Promises to send nothing and write nothing: no update check, skill refresh or config repair.
@@ -749,6 +750,11 @@ switch (command) {
     // See extract-selftest.ts.
     const { execute } = await import("./commands/extract-selftest.js");
     await execute(args);
+    break;
+  }
+  case "__store-selftest": {
+    const { execute } = await import("./commands/store-selftest.js");
+    await execute();
     break;
   }
   case "__update-check": {
