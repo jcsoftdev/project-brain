@@ -52,6 +52,7 @@ const notifyOn = atom({ plugin: 'project-brain-activity', key: 'notify' } as con
 let queue: NotifyQueue = { pending: [], seen: [] }
 let flushTimer: { cancel: () => void } | undefined
 let osKind: 'darwin' | 'linux' | 'other' | undefined
+let jtermSession: string | undefined
 let requests: { turnId: string; what: string }[] = []
 let whereCache: Where | undefined
 let whereLoading: Promise<Where> | undefined
@@ -223,6 +224,9 @@ const APPLESCRIPT_NEWLINE = '\\n'
 
 export const engineText = (notice: Notice): string => [notice.subtitle, notice.body.join(' | ')].filter(part => part !== undefined && part !== '').join(' — ')
 
+export const jtermNotifyArgv = (session: string, notice: Notice): string[] =>
+  ['jt', 'notify', '--session', session, '--title', oneLine(notice.title), '--', oneLine(engineText(notice))]
+
 /** The argv that raises a desktop notification on this system; none where there is no known command. */
 export const osNotifyArgv = (kind: 'darwin' | 'linux' | 'other', notice: Notice): string[] | undefined => {
   if (kind === 'darwin') {
@@ -319,11 +323,22 @@ export async function flushNotify($: Api): Promise<void> {
   await sendNotification($, drained.notice)
 }
 
-/** The engine's own channel first; the system's notifier when that channel shows no text. */
+async function currentJtermSession($: Api): Promise<string> {
+  jtermSession ??= (await env($, 'TERM_PROGRAM')) === 'jterm' ? await env($, 'T_SESSION_ID') : ''
+  return jtermSession
+}
+
+async function isSentByJterm($: Api, notice: Notice): Promise<boolean> {
+  const session = await currentJtermSession($)
+  return session !== '' && (await quietRun($, jtermNotifyArgv(session, notice)))?.exitCode === 0
+}
+
+/** The engine's own channel first; then jterm, whose notification leads back to this session; the system's notifier last. */
 export async function sendNotification($: Api, notice: Notice): Promise<string> {
   const sent = await $.ui.notify(engineText(notice), { title: notice.title }).catch(() => undefined)
   if (sent?.isSent === true && sent.channel !== 'terminal_bell') return sent.channel
   if (sent?.isSent === false && sent.reason !== 'no-channel') return sent.reason
+  if (await isSentByJterm($, notice)) return 'jterm'
   const argv = osNotifyArgv(await systemKind($), notice)
   if (argv === undefined) return sent?.isSent === true ? sent.channel : 'no-channel'
   const ran = await $.process.run(argv, { timeoutMs: 5000 }).catch(() => undefined)
