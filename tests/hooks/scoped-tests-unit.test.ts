@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findNewUnits, runSetup, type SetupOptions } from "../../src/commands/setup.js";
-import { removeScopedTestsHook, upsertBuildTurnHook, upsertScopedTestsHook } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, removeScopedTestsHook, upsertBuildTurnHook, upsertScopedTestsHook } from "../../src/hooks/claude-settings.js";
 import { allUnits, guidanceUnits, type SetupContext } from "../../src/setup/units.js";
 
 const UNIT = "hooks:scoped-tests";
-const HOOK = { matcher: "Bash", hooks: [{ type: "command", command: "project-brain scoped-tests", timeout: 5 }] };
+const HOOK = { matcher: "Bash", hooks: [{ type: "command", command: installedHookCommand("project-brain scoped-tests"), timeout: 5 }] };
 const FOREIGN = {
   permissions: { allow: ["Bash(cargo test:*)"] },
   hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "mine" }] }] },

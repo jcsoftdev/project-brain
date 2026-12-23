@@ -134,12 +134,27 @@ if (!SKIPS_PREAMBLE.includes(command as string) && !WANTS_HELP) {
       const repaired = await repairAllConfigs();
       if (repaired.length > 0) {
         console.error(
-          `  project-brain: fixed the MCP launch command for ${repaired.join(", ")} — restart to reconnect`
+          `  project-brain: fixed the MCP server entry for ${repaired.join(", ")} — restart to reconnect`
         );
       }
     } catch {
       /* fail-silent — a host config must never break a command */
     }
+
+    try {
+      const { refreshHookCommands } = await import("./hooks/refresh-hooks.js");
+      const { join } = await import("node:path");
+      const { homedir } = await import("node:os");
+      const userSettings = [process.env.BRAIN_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json")];
+      if (process.env.CLAUDE_CONFIG_DIR) userSettings.push(join(process.env.CLAUDE_CONFIG_DIR, "settings.json"));
+      const refreshed = await refreshHookCommands({
+        userSettings,
+        projectDir: process.cwd(),
+      });
+      if (refreshed.length > 0) {
+        console.error(`  project-brain: updated the hook commands in ${refreshed.join(", ")}`);
+      }
+    } catch {}
   }
 }
 

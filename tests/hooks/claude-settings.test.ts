@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { join } from "node:path";
 import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { installedHookCommand } from "../../src/hooks/claude-settings.js";
 
 /** Collect every command string across all UserPromptSubmit matcher groups. */
 function commandsOf(settings: Record<string, unknown>): string[] {
@@ -84,7 +85,7 @@ describe("upsertContextHook (pure function)", () => {
     const entry = firstCommandEntry(result)!;
 
     expect(entry.type).toBe("command");
-    expect(entry.command).toBe("project-brain search --stdin");
+    expect(entry.command).toBe(installedHookCommand("project-brain search --stdin"));
     expect(typeof entry.timeout).toBe("number");
     expect(typeof entry.statusMessage).toBe("string");
   });
@@ -220,7 +221,7 @@ describe("removeRoutingHooks (pure function)", () => {
     >;
 
     expect(commandsForEvent(result, "SessionStart")).toEqual([
-      "project-brain worktree-hook session",
+      installedHookCommand("project-brain worktree-hook session"),
     ]);
   });
 });
@@ -247,7 +248,7 @@ describe("removeWorktreeHooks (pure function)", () => {
       upsertRoutingHooks(null, { strict: false })
     ) as Record<string, unknown>;
 
-    expect(commandsForEvent(result, "SessionStart")).toEqual(["project-brain routing-rules"]);
+    expect(commandsForEvent(result, "SessionStart")).toEqual([installedHookCommand("project-brain routing-rules")]);
   });
 
   it("does not remove the project-level context hook", async () => {
@@ -257,7 +258,7 @@ describe("removeWorktreeHooks (pure function)", () => {
     const result = removeWorktreeHooks(upsertContextHook(null)) as Record<string, unknown>;
 
     expect(commandsForEvent(result, "UserPromptSubmit")).toEqual([
-      "project-brain search --stdin",
+      installedHookCommand("project-brain search --stdin"),
     ]);
   });
 });

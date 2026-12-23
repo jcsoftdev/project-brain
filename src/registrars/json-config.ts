@@ -113,6 +113,10 @@ export function mergeServerEntry(existing: unknown, serverPath: string): Record<
   return { ...kept, ...standardServerEntry(serverPath) };
 }
 
+export function withoutKeys(entry: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(entry).filter(([key]) => !keys.includes(key)));
+}
+
 /** The standard mcpServers entry every JSON-config registrar writes. */
 export function standardServerEntry(serverPath: string): Record<string, unknown> {
   const { command, args } = launchCommand(serverPath);

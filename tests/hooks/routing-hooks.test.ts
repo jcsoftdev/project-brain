@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, rm } from "node:fs/promises";
-import { upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
 import { routingGuardDecision } from "../../src/hooks/routing-guard.js";
 import { ROUTING_CONTENT_VERSION } from "../../src/constants.js";
 
@@ -42,14 +42,14 @@ describe("upsertRoutingHooks", () => {
     const existing = {
       permissions: { allow: ["Bash(ls:*)"] },
       hooks: {
-        UserPromptSubmit: [{ hooks: [{ type: "command", command: "project-brain search --stdin" }] }],
+        UserPromptSubmit: [{ hooks: [{ type: "command", command: installedHookCommand("project-brain search --stdin") }] }],
         SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }],
       },
     };
     const settings: any = upsertRoutingHooks(existing, { strict: false });
 
     expect(settings.permissions).toEqual({ allow: ["Bash(ls:*)"] });
-    expect(commands(settings, "UserPromptSubmit")).toContain("project-brain search --stdin");
+    expect(commands(settings, "UserPromptSubmit")).toContain(installedHookCommand("project-brain search --stdin"));
     expect(commands(settings, "SessionStart")).toContain("echo hi");
     expect(commands(settings, "SessionStart").some((c) => c.includes("routing-rules"))).toBe(true);
   });

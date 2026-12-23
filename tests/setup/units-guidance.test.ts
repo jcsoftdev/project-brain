@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { SetupContext } from "../../src/setup/units.js";
 import type { AIToolRegistrar } from "../../src/registrars/types.js";
+import { installedHookCommand } from "../../src/hooks/claude-settings.js";
 
 async function context(): Promise<SetupContext> {
   const dir = await mkdtemp(join(tmpdir(), "pb-guidance-"));
@@ -56,7 +57,7 @@ describe("worktree sweep hook unit", () => {
     const settings = JSON.parse(await Bun.file(ctx.claudeSettingsPath).text());
     expect(settings.hooks.SessionEnd[0].hooks[0]).toEqual({
       type: "command",
-      command: "project-brain worktree sweep --yes --quiet",
+      command: installedHookCommand("project-brain worktree sweep --yes --quiet"),
       timeout: 20,
     });
 
@@ -94,7 +95,7 @@ describe("index maintenance hook unit", () => {
     const settings = JSON.parse(await Bun.file(ctx.claudeSettingsPath).text());
     expect(settings.hooks.SessionEnd[0].hooks[0]).toEqual({
       type: "command",
-      command: "project-brain maintain --quiet --background",
+      command: installedHookCommand("project-brain maintain --quiet --background"),
       timeout: 5,
     });
 

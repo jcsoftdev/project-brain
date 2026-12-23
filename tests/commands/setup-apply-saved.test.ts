@@ -6,6 +6,7 @@ import type { AIToolRegistrar } from "../../src/registrars/types.js";
 import { readSuggestMarker } from "../../src/hooks/suggest-hook.js";
 import { loadSelection } from "../../src/setup/selection.js";
 import { runUpdate } from "../../src/commands/update.js";
+import { installedHookCommand } from "../../src/hooks/claude-settings.js";
 
 const claudeRegistrar = (): AIToolRegistrar =>
   ({
@@ -81,7 +82,7 @@ describe("setup applySaved (what `update` runs on the new binary)", () => {
 
     const result = await h.apply();
 
-    expect((await h.commands()).filter((c) => c.includes("project-brain"))).toEqual(["project-brain routing-rules"]);
+    expect((await h.commands()).filter((c) => c.includes("project-brain"))).toEqual([installedHookCommand("project-brain routing-rules")]);
     expect(result.units.filter((u) => u.action === "install")).toEqual([]);
     // Units never offered stay unseen rather than being recorded as refusals.
     const saved = await loadSelection(join(h.dataDir, "setup-selection.json"));

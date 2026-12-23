@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeSuggestHook, SUGGEST_COMMAND, upsertSuggestHook } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, removeSuggestHook, SUGGEST_COMMAND, upsertSuggestHook } from "../../src/hooks/claude-settings.js";
 import { readSuggestMarker, selfInstallSuggestHook, writeSuggestMarker } from "../../src/hooks/suggest-hook.js";
 
-const SUGGEST_COMMAND_SHELL = `${SUGGEST_COMMAND} 2>/dev/null || true`;
+const SUGGEST_COMMAND_SHELL = installedHookCommand(SUGGEST_COMMAND);
 
 const commands = (settings: any, event: string): string[] =>
   (settings.hooks?.[event] ?? []).flatMap((g: any) => (g.hooks ?? []).map((h: any) => h.command as string));
@@ -14,7 +14,7 @@ describe("upsertSuggestHook / removeSuggestHook", () => {
   const existing = {
     permissions: { allow: ["Bash(ls:*)"] },
     hooks: {
-      UserPromptSubmit: [{ hooks: [{ type: "command", command: "project-brain search --stdin" }] }],
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: installedHookCommand("project-brain search --stdin") }] }],
       SessionStart: [{ hooks: [{ type: "command", command: "echo hi" }] }],
     },
   };
@@ -24,17 +24,17 @@ describe("upsertSuggestHook / removeSuggestHook", () => {
     const twice: any = upsertSuggestHook(once);
 
     expect(twice).toEqual(once);
-    expect(commands(once, "UserPromptSubmit")).toEqual(["project-brain search --stdin", SUGGEST_COMMAND_SHELL]);
+    expect(commands(once, "UserPromptSubmit")).toEqual([installedHookCommand("project-brain search --stdin"), SUGGEST_COMMAND_SHELL]);
     expect(once.permissions).toEqual(existing.permissions);
     expect(commands(once, "SessionStart")).toEqual(["echo hi"]);
     expect(once.hooks.UserPromptSubmit[1].hooks[0]).toMatchObject({ timeout: 10, statusMessage: "project-brain: suggesting skill/tool" });
     expect(existing.hooks.UserPromptSubmit).toHaveLength(1);
   });
 
-  it("recognises the bare command older builds wrote: no duplicate on upsert, removed on remove", () => {
-    const legacy = { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: SUGGEST_COMMAND }] }] } };
+  it.each([SUGGEST_COMMAND, `${SUGGEST_COMMAND} 2>/dev/null || true`])("replaces the command older builds wrote: %s", (command) => {
+    const legacy = { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command }] }] } };
 
-    expect(upsertSuggestHook(legacy)).toEqual(legacy);
+    expect(commands(upsertSuggestHook(legacy), "UserPromptSubmit")).toEqual([SUGGEST_COMMAND_SHELL]);
     expect(removeSuggestHook(legacy)).toEqual({ hooks: {} });
   });
 
@@ -70,7 +70,7 @@ describe("selfInstallSuggestHook", () => {
     expect(await selfInstallSuggestHook({ settingsPath, dataDir })).toBe(true);
     const settings = await read();
     expect(settings.model).toBe("opus");
-    expect(commands(settings, "SessionStart")).toEqual(["project-brain routing-rules"]);
+    expect(commands(settings, "SessionStart")).toEqual([installedHookCommand("project-brain routing-rules")]);
     expect(commands(settings, "UserPromptSubmit")).toEqual([SUGGEST_COMMAND_SHELL]);
     expect(await readSuggestMarker(dataDir)).toBe("installed");
     expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);

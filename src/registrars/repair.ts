@@ -1,5 +1,6 @@
 import { rename, unlink } from "node:fs/promises";
-import { launchCommand, upsertJsonConfig } from "./json-config.js";
+import { updateSettingsFile } from "../hooks/settings-file.js";
+import { launchCommand, withoutKeys } from "./json-config.js";
 import { getRegistrars, type AIToolRegistrar } from "./types.js";
 
 /**
@@ -49,38 +50,36 @@ export function repairLaunchEntry(
  */
 export async function repairConfigFile(
   configPath: string,
-  containerKey: string
+  containerKey: string,
+  rejectedKeys: readonly string[] = []
 ): Promise<boolean> {
-  let raw: string;
   try {
-    raw = await Bun.file(configPath).text();
-  } catch {
-    return false; // absent, or unreadable — nothing to repair
-  }
+    const outcome = await updateSettingsFile(configPath, (config) => {
+      const servers = config[containerKey];
+      if (!isRecord(servers)) return null;
 
-  let config: Record<string, any>;
-  try {
-    config = JSON.parse(raw);
+      const entry = servers["project-brain"];
+      if (!isRecord(entry)) return null;
+
+      const launchable = repairLaunchEntry(entry) ?? entry;
+      const repaired = withoutKeys(launchable, rejectedKeys);
+      if (launchable === entry && Object.keys(repaired).length === Object.keys(entry).length) return null;
+
+      return { ...config, [containerKey]: { ...servers, "project-brain": repaired } };
+    });
+    return outcome === "written";
   } catch {
-    // Unparseable (mid-edit, or JSONC). upsertJsonConfig would throw here;
-    // a background repair must not surface that as a failure.
     return false;
   }
+}
 
-  const entry = config?.[containerKey]?.["project-brain"];
-  if (!entry) return false;
-
-  const repaired = repairLaunchEntry(entry);
-  if (!repaired) return false;
-
-  await upsertJsonConfig(configPath, (c) => {
-    c[containerKey]["project-brain"] = repaired;
-  });
-  return true;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
- * Repair every host config that still carries the stale `bun <binary>` launch.
+ * Repair every host config that still carries the stale `bun <binary>` launch,
+ * or an entry key its host refuses.
  *
  * Returns the names of hosts actually repaired — empty on the common healthy
  * path, so a caller can print nothing at all.
@@ -98,7 +97,7 @@ export async function repairAllConfigs(
     try {
       const target = registrar.mcpConfigTarget?.();
       if (target) {
-        if (await repairConfigFile(target.path, target.containerKey)) {
+        if (await repairConfigFile(target.path, target.containerKey, target.rejectedKeys)) {
           repaired.push(registrar.name);
         }
         continue;

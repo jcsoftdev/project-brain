@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSkillGateContext, type SkillGateContext, skillGateOutput } from "../../src/hooks/skill-gate.js";
-import { removeSkillGateHooks, upsertSkillGateHooks, upsertStyleGuardHooks } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, removeSkillGateHooks, upsertSkillGateHooks, upsertStyleGuardHooks } from "../../src/hooks/claude-settings.js";
 
 const INSTALLED = ["brain-style", "work-unit-commits", "gentle-ai-review"];
 
@@ -150,14 +150,14 @@ describe("skill-gate settings", () => {
   it("registers the gate on skills, edits and spawns, and on git commands only for Bash", () => {
     const [tools, bash] = groups(upsertSkillGateHooks(null));
     expect(tools.matcher).toBe("Skill|Edit|Write|MultiEdit|Task|Agent");
-    expect(bash).toMatchObject({ matcher: "Bash", hooks: [{ command: "project-brain skill-gate", if: "Bash(git *)" }] });
+    expect(bash).toMatchObject({ matcher: "Bash", hooks: [{ command: installedHookCommand("project-brain skill-gate"), if: "Bash(git *)" }] });
   });
 
   it("is idempotent, and removal keeps sibling guards", () => {
     const once = upsertSkillGateHooks(upsertStyleGuardHooks({ permissions: { allow: [] } }));
     expect(upsertSkillGateHooks(once)).toEqual(once);
     const removed: any = removeSkillGateHooks(once);
-    expect(groups(removed).map((g: any) => g.hooks[0].command)).toEqual(["project-brain style-guard"]);
+    expect(groups(removed).map((g: any) => g.hooks[0].command)).toEqual([installedHookCommand("project-brain style-guard")]);
     expect(removed.permissions).toEqual({ allow: [] });
   });
 });

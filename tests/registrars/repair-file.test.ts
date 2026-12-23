@@ -43,6 +43,17 @@ describe("repairConfigFile", () => {
     });
   });
 
+  it("keeps transport for a host that does not reject it", async () => {
+    const configPath = join(tempDir, "mcp.json");
+    const original = JSON.stringify({
+      mcpServers: { "project-brain": { command: "/opt/homebrew/bin/project-brain", args: [], transport: "stdio" } },
+    });
+    await Bun.write(configPath, original);
+
+    expect(await repairConfigFile(configPath, "mcpServers")).toBe(false);
+    expect(await Bun.file(configPath).text()).toBe(original);
+  });
+
   it("never touches other servers in the same file", async () => {
     const configPath = join(tempDir, "mcp.json");
     const other = { command: "bun", args: ["/opt/homebrew/bin/other-tool"] };

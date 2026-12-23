@@ -19,8 +19,8 @@ export async function writeFileAtomic(
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   try {
-    await writeFile(tmp, data);
     const mode = await stat(file).then((st) => st.mode & 0o777, () => null);
+    await writeFile(tmp, data, mode === null ? {} : { mode });
     if (mode !== null) await chmod(tmp, mode);
     if (opts.beforeRename && !(await opts.beforeRename())) {
       await rm(tmp, { force: true });

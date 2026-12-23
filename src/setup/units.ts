@@ -410,7 +410,9 @@ function hookUnit(spec: {
     async inspect(ctx) {
       const settings = await readClaudeSettings(ctx.claudeSettingsPath);
       if (settings === "unparseable") return "foreign";
-      return settingsHaveCommand(settings, spec.probe) ? "current" : "absent";
+      if (!settingsHaveCommand(settings, spec.probe)) return "absent";
+      const { hasBareHookCommand } = await import("../hooks/claude-settings.js");
+      return hasBareHookCommand(settings, spec.probe) ? "stale" : "current";
     },
 
     async apply(ctx) {
@@ -953,7 +955,9 @@ export function otherUnits(): SetupUnit[] {
         // "stale" is what makes the next setup re-apply, and apply reuses the token.
         const settings = await readClaudeSettings(ctx.claudeSettingsPath);
         if (settings === "unparseable") return "stale";
-        return settingsHaveCommand(settings, "project-brain jev-env") ? "current" : "stale";
+        if (!settingsHaveCommand(settings, "project-brain jev-env")) return "stale";
+        const { hasBareHookCommand } = await import("../hooks/claude-settings.js");
+        return hasBareHookCommand(settings, "project-brain jev-env") ? "stale" : "current";
       },
 
       async apply(ctx): Promise<void> {
@@ -1002,7 +1006,7 @@ export function otherUnits(): SetupUnit[] {
         const { removeJevEnvHooks } = await import("../hooks/claude-settings.js");
         if (settingsHaveCommand(settings, "project-brain jev-env")) {
           console.log(
-            "Jev reranker removed. Running Claude Code sessions keep TYPESAFE_API_KEY until they restart."
+            "Jev reranker removed. Claude Code sessions started by an older version keep TYPESAFE_API_KEY until they restart."
           );
         }
         await Bun.write(

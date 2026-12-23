@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { upsertWorktreeHooks, upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
+import { installedHookCommand, upsertWorktreeHooks, upsertRoutingHooks } from "../../src/hooks/claude-settings.js";
 
 function groups(settings: any, event: string): any[] {
   return settings.hooks?.[event] ?? [];
@@ -26,8 +26,8 @@ describe("upsertWorktreeHooks", () => {
 
   it("gives the two events different subcommands", () => {
     const settings = upsertWorktreeHooks(null);
-    expect(commands(settings, "SessionStart")).toContain("project-brain worktree-hook session");
-    expect(commands(settings, "WorktreeRemove")).toContain("project-brain worktree-hook cleanup");
+    expect(commands(settings, "SessionStart")).toContain(installedHookCommand("project-brain worktree-hook session"));
+    expect(commands(settings, "WorktreeRemove")).toContain(installedHookCommand("project-brain worktree-hook cleanup"));
   });
 
   it("adds nothing on a second run", () => {
@@ -69,7 +69,7 @@ describe("upsertWorktreeHooks", () => {
 
     expect(group.matcher).toMatch(/Agent/);
     expect(group.matcher).toMatch(/Task/);
-    expect(commands(settings, "PreToolUse")).toContain("project-brain worktree-guard");
+    expect(commands(settings, "PreToolUse")).toContain(installedHookCommand("project-brain worktree-guard"));
   });
 
   it("still installs the two reconciling hooks in strict mode", () => {

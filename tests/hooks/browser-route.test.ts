@@ -4,6 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { browserRouteNotice, claimSession, BROWSER_ROUTE_NOTICE } from "../../src/hooks/browser-route.js";
 import {
+  installedHookCommand,
   removeBrowserRouteHook,
   upsertArchGuardHooks,
   upsertBrowserRouteHook,
@@ -52,14 +53,14 @@ describe("browser-route hook settings", () => {
     const once = upsertBrowserRouteHook(null);
     const [group] = preToolUse(once);
     expect(group.matcher).toBe("mcp__chrome-devtools__.*");
-    expect(group.hooks[0]).toMatchObject({ command: "project-brain browser-route", timeout: 5 });
+    expect(group.hooks[0]).toMatchObject({ command: installedHookCommand("project-brain browser-route"), timeout: 5 });
     expect(upsertBrowserRouteHook(once)).toEqual(once);
   });
 
   it("removal takes only its own group", () => {
     const both = upsertBrowserRouteHook(upsertArchGuardHooks(null));
     const left = preToolUse(removeBrowserRouteHook(both)).map((g: any) => g.hooks[0].command);
-    expect(left).toEqual(["project-brain arch-guard"]);
+    expect(left).toEqual([installedHookCommand("project-brain arch-guard")]);
     expect((removeBrowserRouteHook(upsertBrowserRouteHook(null)) as any).hooks.PreToolUse).toBeUndefined();
   });
 });

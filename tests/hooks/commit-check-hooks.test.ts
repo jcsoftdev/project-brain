@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
+  installedHookCommand,
   removeArchGuardHooks,
   removeCommitCheckHooks,
   upsertArchGuardHooks,
@@ -16,7 +17,7 @@ describe("upsertCommitCheckHooks", () => {
   it("installs a Bash PreToolUse group inside the hook timeout", () => {
     const [group] = preToolUse(upsertCommitCheckHooks(null));
     expect(group.matcher).toBe("Bash");
-    expect(group.hooks[0]).toMatchObject({ type: "command", command: "project-brain commit-check", timeout: 5 });
+    expect(group.hooks[0]).toMatchObject({ type: "command", command: installedHookCommand("project-brain commit-check"), timeout: 5 });
   });
 
   it("gates the hook with a broad git `if` so other Bash calls spawn nothing", () => {
@@ -38,7 +39,7 @@ describe("upsertCommitCheckHooks", () => {
     const groups = preToolUse(upgraded);
     expect(groups).toHaveLength(3);
     expect(groups[1].hooks[0].if).toBe("Bash(git *)");
-    expect(groups.map((g: any) => g.hooks[0].command)).toEqual(["other", "project-brain commit-check", "later"]);
+    expect(groups.map((g: any) => g.hooks[0].command)).toEqual(["other", installedHookCommand("project-brain commit-check"), "later"]);
     expect(upsertCommitCheckHooks(upgraded)).toEqual(upgraded);
     expect(legacy.hooks.PreToolUse[1]!.hooks[0]).not.toHaveProperty("if");
 
@@ -63,14 +64,14 @@ describe("upsertCommitCheckHooks", () => {
     expect(preToolUse(settings)).toHaveLength(2);
 
     const removed: any = removeCommitCheckHooks(settings);
-    expect(preToolUse(removed).map((g: any) => g.hooks[0].command)).toEqual(["project-brain arch-guard"]);
+    expect(preToolUse(removed).map((g: any) => g.hooks[0].command)).toEqual([installedHookCommand("project-brain arch-guard")]);
     expect(removed.permissions).toEqual({ allow: ["Bash(ls:*)"] });
     expect(removeCommitCheckHooks(removed)).toEqual(removed);
 
     const alone: any = removeCommitCheckHooks(upsertCommitCheckHooks(null));
     expect(alone.hooks.PreToolUse).toBeUndefined();
     expect(preToolUse(removeArchGuardHooks(settings)).map((g: any) => g.hooks[0].command)).toEqual([
-      "project-brain commit-check",
+      installedHookCommand("project-brain commit-check"),
     ]);
   });
 });

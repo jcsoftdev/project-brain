@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { readFile, symlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.js";
+import { withRefreshedHookCommands } from "../hooks/claude-settings.js";
 
 type Json = Record<string, unknown>;
 
@@ -131,6 +132,8 @@ async function readJson(path: string): Promise<Json | null> {
   return parsed;
 }
 
+const currentHooks = (settings: Json): Json => withRefreshedHookCommands(settings) ?? settings;
+
 const writeJson = (path: string, value: unknown) => writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 
 async function linkSharedEntries(baseDir: string, profileDir: string): Promise<string[]> {
@@ -176,21 +179,21 @@ export async function syncProfile(paths: ProfilePaths, now: Date = new Date()): 
   const statePath = join(profileDir, STATE_FILE);
   const profileClaudeJsonPath = join(profileDir, ".claude.json");
 
-  const baseSettings = (await readJson(join(baseDir, "settings.json"))) ?? {};
+  const baseSettings = currentHooks((await readJson(join(baseDir, "settings.json"))) ?? {});
   const baseMcp = objectAt((await readJson(baseClaudeJson)) ?? {}, "mcpServers");
   const current = await readJson(settingsPath);
   const stored = await readJson(statePath);
-  const overlayOnDisk = (await readJson(overlayPath)) ?? {};
+  const overlayOnDisk = currentHooks((await readJson(overlayPath)) ?? {});
   const profileClaudeJson = await readJson(profileClaudeJsonPath);
   const installed = await installedPluginKeys(profileDir);
 
   const state: SyncState = {
-    generated: objectAt(stored ?? {}, "generated"),
+    generated: currentHooks(objectAt(stored ?? {}, "generated")),
     mcp: objectAt(stored ?? {}, "mcp"),
     pluginAttempts: objectAt(stored ?? {}, "pluginAttempts") as Record<string, string>,
   };
   const reference = stored === null ? baseSettings : state.generated;
-  const drift = current === null ? {} : settingsDrift(current, reference);
+  const drift = current === null ? {} : settingsDrift(currentHooks(current), reference);
   const overlay = Object.keys(drift).length > 0 ? mergeProfileSettings(overlayOnDisk, drift) : overlayOnDisk;
   const generated = mergeProfileSettings(baseSettings, overlay);
 

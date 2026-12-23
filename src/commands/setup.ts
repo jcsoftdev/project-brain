@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { mkdir } from "node:fs/promises";
 import { detectEnvironment, type Environment } from "../env/detect.js";
 import { getRegistrars, type AIToolRegistrar } from "../registrars/types.js";
-import { UnparseableConfigError, standardServerEntry } from "../registrars/json-config.js";
+import { UnparseableConfigError, standardServerEntry, withoutKeys } from "../registrars/json-config.js";
 import {
   parseConceptProviderFlag,
   parseRecordConnectionFlag,
@@ -164,13 +164,14 @@ const JSONC_TOOLS = new Set(["Zed", "VS Code"]);
 
 function buildManualInstructions(
   toolName: string,
-  err: UnparseableConfigError
+  err: UnparseableConfigError,
+  rejectedKeys: readonly string[]
 ): string {
   const jsoncHint = JSONC_TOOLS.has(toolName)
     ? ` This file commonly contains JSONC comments — project-brain does not rewrite JSONC files to avoid stripping your comments.`
     : "";
   const snippet = JSON.stringify(
-    standardServerEntry("<path-to-project-brain>"),
+    withoutKeys(standardServerEntry("<path-to-project-brain>"), rejectedKeys),
     null,
     2
   );
@@ -462,7 +463,10 @@ export async function runSetup(options: SetupOptions = {}): Promise<SetupResult>
     } catch (e: any) {
       failed.add(row.id);
       if (e instanceof UnparseableConfigError) {
-        manualInstructions.push(buildManualInstructions(row.label, e));
+        const target = ctx.installed
+          .map((registrar) => registrar.mcpConfigTarget?.())
+          .find((candidate) => candidate?.path === e.configPath);
+        manualInstructions.push(buildManualInstructions(row.label, e, target?.rejectedKeys ?? []));
       } else {
         console.warn(`Warning: ${row.action} failed for ${row.label}: ${e.message}`);
       }
