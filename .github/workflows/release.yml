@@ -97,35 +97,30 @@ jobs:
           - os: macos-latest
             target: darwin-arm64
             bun_target: bun-darwin-arm64
-            bun_version: "1.5.0"
             node_os: darwin
             node_cpu: arm64
             ext: ""
           - os: ubuntu-latest
             target: linux-x64
             bun_target: bun-linux-x64
-            bun_version: "1.3.14"
             node_os: linux
             node_cpu: x64
             ext: ""
           - os: ubuntu-24.04-arm
             target: linux-arm64
             bun_target: bun-linux-arm64
-            bun_version: "1.3.14"
             node_os: linux
             node_cpu: arm64
             ext: ""
           - os: windows-latest
             target: windows-x64
             bun_target: bun-windows-x64
-            bun_version: "1.5.0"
             node_os: win32
             node_cpu: x64
             ext: ".exe"
           - os: windows-11-arm
             target: windows-arm64
             bun_target: bun-windows-arm64
-            bun_version: "1.5.0"
             node_os: win32
             node_cpu: arm64
             ext: ".exe"
@@ -140,11 +135,7 @@ jobs:
           # actually verified against. `--compile`'s entrypoint-flattening
           # behavior this fix relies on is an undocumented implementation
           # detail, so silent version drift here is a real regression risk.
-          #
-          # Linux stays on 1.3.14: the 1.5.0 runtime is ~50-65MB larger, which
-          # took the Linux tarballs to 208-215MB and npm refused them with
-          # E413 (v0.55.0). Every other target builds with 1.5.0.
-          bun-version: ${{ matrix.bun_version }}
+          bun-version: "1.5.0"
 
       - uses: actions/setup-node@v5
         with:
@@ -168,6 +159,10 @@ jobs:
 
       - name: Install dependencies
         run: bun install
+
+      - name: Drop the unusable musl LanceDB build
+        if: startsWith(matrix.target, 'linux-')
+        run: rm -rf node_modules/@lancedb/lancedb-linux-*-musl
 
       - name: Build binary
         # worker.ts is passed as a SECOND entrypoint so `--compile` bundles the
