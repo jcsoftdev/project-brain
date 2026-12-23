@@ -24,7 +24,12 @@ const SYSTEM_PROMPT =
  *
  * The prompt goes on stdin: a diff in argv would show in `ps` and can exceed ARG_MAX.
  */
-export function claudeCodeArgv(model: string): string[] {
+export interface CompletionProfile {
+  systemPrompt?: string;
+  effort?: "low" | "medium" | "high";
+}
+
+export function claudeCodeArgv(model: string, { systemPrompt = SYSTEM_PROMPT, effort }: CompletionProfile = {}): string[] {
   return [
     "claude",
     "-p",
@@ -43,8 +48,9 @@ export function claudeCodeArgv(model: string): string[] {
     "--disable-slash-commands",
     "--no-chrome",
     "--no-session-persistence",
+    ...(effort ? ["--effort", effort] : []),
     "--system-prompt",
-    SYSTEM_PROMPT,
+    systemPrompt,
   ];
 }
 
@@ -137,7 +143,7 @@ export const spawnRunner: CommandRunner = async (argv, req) => {
 /** Failures no retry fixes: logged out, or out of quota. */
 const UNAVAILABLE = /not logged in|\/login|authenticat|invalid api key|usage limit|limit reached|credit balance/i;
 
-export interface ClaudeCodeClientOptions {
+export interface ClaudeCodeClientOptions extends CompletionProfile {
   model: string;
   timeoutMs?: number;
   run?: CommandRunner;
@@ -154,7 +160,7 @@ export function createClaudeCodeClient(opts: ClaudeCodeClientOptions): LlmClient
     async complete(prompt: string): Promise<string> {
       const bin = which("claude");
       if (!bin) throw new LlmUnavailableError("`claude` is not on PATH");
-      const [, ...rest] = claudeCodeArgv(opts.model);
+      const [, ...rest] = claudeCodeArgv(opts.model, opts);
       const result = await run([bin, ...rest], {
         stdin: prompt,
         env: claudeCodeEnv(opts.env),

@@ -8,7 +8,7 @@ import { writeFileAtomic } from "./atomic-write.js";
  * The context-economy features, each switched by its own setup unit. All but the opt-in ones are on
  * until the user unticks them; the setup selection is persisted here so hooks can read it at runtime.
  */
-export type FeatureId = "task-switch" | "routing-skill" | "search-gate" | "mcp-prune" | "context-slim" | "conceptualize" | "mcp-prune-jev";
+export type FeatureId = "task-switch" | "routing-skill" | "search-gate" | "mcp-prune" | "context-slim" | "conceptualize" | "mcp-prune-jev" | "locate";
 
 type Env = Record<string, string | undefined>;
 
@@ -18,11 +18,13 @@ const ENV_OFF: Partial<Record<FeatureId, string>> = {
   "mcp-prune": "PROJECT_BRAIN_MCP_PRUNE",
   conceptualize: "PROJECT_BRAIN_CONCEPTUALIZE",
   "mcp-prune-jev": "PROJECT_BRAIN_MCP_PRUNE_JEV",
+  locate: "PROJECT_BRAIN_LOCATE",
 };
 
 /** Off until the user ticks them or sets their env variable to `1`: they send data the default features do not. */
 const OPT_IN: Partial<Record<FeatureId, string>> = {
   "mcp-prune-jev": "PROJECT_BRAIN_MCP_PRUNE_JEV",
+  locate: "PROJECT_BRAIN_LOCATE",
 };
 
 const featuresPath = (dataDir: string) => join(dataDir, "features.json");

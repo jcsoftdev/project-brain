@@ -13,6 +13,8 @@ export interface RankedSymbol {
   file: string; start_line: number; end_line: number; rank: number;
 }
 
+export interface FileSymbols { path: string; symbols: { name: string; start_line: number }[]; }
+
 export class GraphStore {
   // Assigned via prepare(), called from the constructor and again on reopen —
   // TS cannot see through the indirection, hence the definite-assignment marks.
@@ -111,6 +113,22 @@ export class GraphStore {
   listFiles(): string[] {
     this.ensureFresh();
     return (this.db.query("SELECT path FROM files").all() as { path: string }[]).map((r) => r.path);
+  }
+
+  symbolsByFile(): FileSymbols[] {
+    this.ensureFresh();
+    const rows = this.db.query(
+      `SELECT f.path AS path, s.name AS name, MIN(s.start_line) AS start_line
+       FROM symbols s JOIN files f ON s.file_id = f.id
+       GROUP BY f.path, s.name ORDER BY f.path, start_line`
+    ).all() as { path: string; name: string; start_line: number }[];
+    const files = new Map<string, FileSymbols>();
+    for (const { path, name, start_line } of rows) {
+      const file = files.get(path) ?? { path, symbols: [] };
+      file.symbols.push({ name, start_line });
+      files.set(path, file);
+    }
+    return [...files.values()];
   }
 
   deleteFile(path: string): void {
