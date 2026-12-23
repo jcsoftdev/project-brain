@@ -279,7 +279,7 @@ The CLI commands exit 0 for any executed query — including legitimate empty re
 | `delete_project` | Delete an entire indexed project's vector index + metadata (never touches its `.project-brain/` directory). |
 | `manage_adr` | Create or list Architecture Decision Records. Append-only: supersede by creating a new ADR with `supersedes:<slug>`. |
 | `get_architecture` | One-call project summary: detected tech stack, indexed modules, chunk count, and symbol count. |
-| `sync_project` | Re-index changed files now (incremental, hash-gated). Streams progress via MCP notifications when the client supplies a `progressToken`. Use when results look stale. |
+| `sync_project` | Re-index changed files of the server's own project now (incremental, hash-gated); another `project` is refused. Streams progress via MCP notifications when the client supplies a `progressToken`. Use when results look stale. |
 | `okf_candidates` | Mines `fix:` commits for OKF write candidates: scores each against the symbol graph and existing bundle coverage, so the agent gets ranked suggestions instead of hunting through history by hand. |
 | `okf_write` | Writes a new OKF concept file from structured fields (type, title, anchor, body). Refuses to write when any declared anchor (`resource` or `sources[]`) doesn't resolve against the repo and its symbol graph — an unverifiable claim never reaches the bundle. |
 

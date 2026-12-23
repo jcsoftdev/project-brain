@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { ToolDeps } from "../types.js";
 import { toolAnnotations } from "../constants.js";
 import { jsonResult, type ToolResult } from "./format.js";
+import { PROJECT_ARG } from "./graph-scope.js";
+import { withOwnProject } from "./own-project.js";
 
 interface ExpandArgs { project: string; chunk_id: string; }
 
@@ -23,7 +25,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "Get the full body of a chunk_id returned by search_context. Use after search_context to read the exact code you selected instead of re-reading entire files.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
         chunk_id: z.string().describe("chunk_id from search_context results"),
       },
       outputSchema: {
@@ -36,6 +38,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("expand_context"),
     },
-    async (args) => handleExpand(args, deps)
+    async (args) => handleExpand(withOwnProject(args, deps), deps)
   );
 }

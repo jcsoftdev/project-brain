@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { ToolDeps, SearchCodeDeps } from "../types.js";
 import { jsonResult, type ToolResult } from "./format.js";
 import { toolAnnotations } from "../constants.js";
+import { PROJECT_ARG } from "./graph-scope.js";
+import { withOwnProject } from "./own-project.js";
 
 interface SearchCodeArgs {
   project: string;
@@ -27,7 +29,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "Exact/keyword code search (BM25 full-text over the indexed chunks). Use for identifiers, error strings, exact phrases. Works offline (no embeddings). NOT regex — use grep for regex.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
         query: z.string().describe("Keyword/identifier query"),
         limit: z.number().int().min(1).max(50).optional().describe("Max results (default 10)"),
       },
@@ -44,6 +46,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("search_code"),
     },
-    async (args) => handleSearchCode(args, deps)
+    async (args) => handleSearchCode(withOwnProject(args, deps), deps)
   );
 }

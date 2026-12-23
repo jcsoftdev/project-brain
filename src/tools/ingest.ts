@@ -4,6 +4,8 @@ import type { Chunk, ToolDeps } from "../types.js";
 import { toolAnnotations } from "../constants.js";
 import { jsonResult, type ToolResult } from "./format.js";
 import { parseScopedProjectId } from "../indexer/project-id.js";
+import { PROJECT_ARG } from "./graph-scope.js";
+import { withOwnProject } from "./own-project.js";
 
 interface IngestArgs {
   project: string;
@@ -73,7 +75,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "Persist a note, decision, or context chunk into this project's brain so future sessions retrieve it semantically.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
         content: z.string().describe("Text content to store"),
         source: z.string().describe("Origin file or identifier"),
         module: z.string().describe("Logical module name"),
@@ -86,6 +88,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("add_knowledge"),
     },
-    async (args) => handleIngest(args, deps)
+    async (args) => handleIngest(withOwnProject(args, deps), deps)
   );
 }

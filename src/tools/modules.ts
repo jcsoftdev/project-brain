@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { ToolDeps } from "../types.js";
 import { toolAnnotations } from "../constants.js";
 import { jsonResult, type ToolResult } from "./format.js";
+import { PROJECT_ARG } from "./graph-scope.js";
+import { withOwnProject } from "./own-project.js";
 
 /** Handle list_modules logic (exported for testing). */
 export async function handleListModules(
@@ -35,12 +37,12 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "List this project's indexed modules. Use to orient before a targeted get_module or search_context.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
       },
       outputSchema: { modules: z.array(z.string()) },
       annotations: toolAnnotations("list_modules"),
     },
-    async (args) => handleListModules(args, deps)
+    async (args) => handleListModules(withOwnProject(args, deps), deps)
   );
 
   server.registerTool(
@@ -48,7 +50,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "Retrieve all chunks for one known module. Use when you need a full module rather than a semantic slice.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
         module: z.string().describe("Module name"),
       },
       outputSchema: {
@@ -61,6 +63,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("get_module"),
     },
-    async (args) => handleGetModule(args, deps)
+    async (args) => handleGetModule(withOwnProject(args, deps), deps)
   );
 }

@@ -9,6 +9,8 @@ import { SCORE_THRESHOLD, MMR_LAMBDA, SEARCH_TOKEN_BUDGET, SNIPPET_MAX_LINES, HA
 import { jsonResult, type ToolResult } from "./format.js";
 import { QueryEmbedCache } from "../embeddings/query-cache.js";
 import { rerankPool } from "../rerank/apply.js";
+import { PROJECT_ARG } from "./graph-scope.js";
+import { withOwnProject } from "./own-project.js";
 
 const LEXICAL_DEGRADED_NOTE =
   "Embeddings unavailable — showing keyword (BM25) results. Conceptual matches may be missed; start Ollama for full semantic search.";
@@ -77,7 +79,7 @@ export function register(server: McpServer, deps: ToolDeps): void {
     {
       description: "Semantic/conceptual search of THIS project (code + docs). Use for cross-file or fuzzy context when you may not know the exact symbol name (e.g. 'how does auth work', 'where is X handled'). Returns ranked snippets each with a chunk_id; follow up with expand_context for full bodies. For exact symbol/caller/AST lookups, prefer a structural tool.",
       inputSchema: {
-        project: z.string().describe("Project identifier"),
+        project: PROJECT_ARG,
         query: z.string().describe("Search query text"),
         limit: z.number().int().min(1).max(50).optional().describe("Max results (default 10)"),
         module: z.string().optional().describe("Filter by module name"),
@@ -99,6 +101,6 @@ export function register(server: McpServer, deps: ToolDeps): void {
       },
       annotations: toolAnnotations("search_context"),
     },
-    async (args) => handleSearch(args, deps)
+    async (args) => handleSearch(withOwnProject(args, deps), deps)
   );
 }
