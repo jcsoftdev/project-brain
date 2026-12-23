@@ -130,6 +130,7 @@ export interface GraphDeps {
    * without this a mismatched `project` argument elsewhere goes unnoticed.
    */
   projectId?: string;
+  declaredProjectId?: string;
   /**
    * Resolve another project's graph by id, via the project id → root registry.
    * Returns null when the project is unregistered or has no graph.db yet.

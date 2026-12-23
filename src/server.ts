@@ -4,7 +4,7 @@ import { createEmbeddingClient } from "./embeddings/factory.js";
 import { makeEmbeddingResolver } from "./embeddings/resolver.js";
 import { probeInteractiveLane, withLane } from "./embeddings/lane.js";
 import { DB_PATH, DATA_DIR, OLLAMA_HOST, VERSION, SERVER_INSTRUCTIONS, GRAPH_DB_FILE } from "./constants.js";
-import { resolveProjectId, openProjectGraph } from "./commands/resolve-project.js";
+import { readDeclaredProjectId, resolveProjectId, openProjectGraph } from "./commands/resolve-project.js";
 import { lookupProjectRoot } from "./store/project-registry.js";
 import { register as registerSearch } from "./tools/search.js";
 import { register as registerSearchCode } from "./tools/search-code.js";
@@ -142,6 +142,7 @@ export async function createServer(options: ServerOptions = {}) {
   // process died — the same growth LanceDbStore's TABLE_CACHE_MAX prevents for
   // its own handles.
   const ownProjectId = await resolveProjectId(projectRoot);
+  const declaredProjectId = (await readDeclaredProjectId(projectRoot)) ?? undefined;
   const registryDir = options.dataDir ?? DATA_DIR;
   const foreignGraphs = new GraphCache<GraphStore>();
   const graphFor = async (project: string): Promise<GraphStore | null> => {
@@ -177,7 +178,7 @@ export async function createServer(options: ServerOptions = {}) {
     ...(queryLane === "interactive"
       ? { probeInteractiveLane: (model: string) => probeInteractiveLane({ model, fallbackHost: ollamaHost }) }
       : {}),
-    projectId: ownProjectId, graphFor, reranker, rerankerTokenSource, rerankerTokenPath,
+    projectId: ownProjectId, declaredProjectId, graphFor, reranker, rerankerTokenSource, rerankerTokenPath,
     embedTurnsDataDir: registryDir,
   };
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "../../src/server.js";
@@ -15,16 +16,24 @@ const embeddings: EmbeddingClient = {
   isAvailable: async () => true,
 };
 
+async function connect(root: string): Promise<Client> {
+  const { server } = await createServer({ dbPath: join(root, "data"), dataDir: root, projectRoot: root, embeddings });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "1" });
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  await client.listTools();
+  return client;
+}
+
+const text = (result: Awaited<ReturnType<Client["callTool"]>>) => JSON.stringify(result.content);
+
 describe("tools called without a project", () => {
   let root: string;
   let client: Client;
 
   beforeAll(async () => {
     root = await makeTempProject("pb-own-project-");
-    const { server } = await createServer({ dbPath: join(root, "data"), dataDir: root, projectRoot: root, embeddings });
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    client = new Client({ name: "test", version: "1" });
-    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    client = await connect(root);
   });
   afterAll(async () => {
     await client.close();
@@ -59,9 +68,54 @@ describe("tools called without a project", () => {
     expect(explicit.results[0].chunk_id).toBe(results[0].chunk_id);
   });
 
-  it("an explicit project wins, and a server without one asks for it", () => {
-    expect(withOwnProject({ project: "other" }, { projectId: "own" }).project).toBe("other");
-    expect(withOwnProject({}, { projectId: "own" }).project).toBe("own");
-    expect(() => withOwnProject({}, {})).toThrow("pass `project`");
+  it("sync_project reports a foreign project as an error the client can read", async () => {
+    const refused = await client.callTool({ name: "sync_project", arguments: { project: "other" } });
+    expect((refused.structuredContent as { code: string }).code).toBe("PROJECT_MISMATCH");
+  });
+
+  it("an explicit project wins", () => {
+    expect(withOwnProject({ project: "other" }, { declaredProjectId: "own" }).project).toBe("other");
+  });
+});
+
+describe("a server started outside an initialized project", () => {
+  it("never guesses a project from the directory name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pb-uninitialized-"));
+    const client = await connect(root);
+    try {
+      const calls: [string, Record<string, unknown>][] = [
+        ["search_context", { query: "cores" }],
+        ["add_knowledge", { content: "a", source: "b", module: "c" }],
+        ["sync_project", {}],
+        ["sync_project", { project: basename(root) }],
+      ];
+      for (const [name, args] of calls) {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError, name).toBe(true);
+        expect(text(result)).toContain("not started in an initialized project");
+      }
+      const { structuredContent } = await client.callTool({ name: "list_projects", arguments: {} });
+      expect(structuredContent).toEqual({ projects: [] });
+    } finally {
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a server started in a worktree's index", () => {
+  it("lists the ADR it just created, which lives in the base project", async () => {
+    const root = await makeTempProject("pb-worktree-adr-");
+    await writeFile(join(root, ".project-brain", "project.json"), JSON.stringify({ projectId: "app@feature", root }));
+    const client = await connect(root);
+    try {
+      const adr = { title: "Share cores", context: "c", decision: "d", consequences: "e" };
+      await client.callTool({ name: "manage_adr", arguments: { action: "create", ...adr } });
+      const { structuredContent } = await client.callTool({ name: "manage_adr", arguments: { action: "list" } });
+      expect((structuredContent as { adrs: { slug: string }[] }).adrs.map((a) => a.slug)).toEqual(["share-cores"]);
+    } finally {
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

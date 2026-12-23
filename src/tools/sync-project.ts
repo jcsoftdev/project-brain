@@ -5,7 +5,7 @@ import { jsonResult, type ToolResult } from "./format.js";
 import { toolAnnotations } from "../constants.js";
 import type { SyncProgress } from "../commands/sync.js";
 import { sanitizeProject } from "../store/table-name.js";
-import { withOwnProject } from "./own-project.js";
+import { NO_OWN_PROJECT, withOwnProject } from "./own-project.js";
 
 type RunSyncFn = typeof import("../commands/sync.js").runSync;
 
@@ -29,16 +29,19 @@ export async function handleSyncProject(
   runSyncImpl?: RunSyncFn
 ): Promise<ToolResult> {
   if (!deps.projectRoot) return projectRootUnavailable();
-  if (deps.projectId && sanitizeProject(args.project) !== sanitizeProject(deps.projectId)) {
+  const own = deps.declaredProjectId;
+  if (!own && deps.projectId) return jsonResult({ error: NO_OWN_PROJECT, code: "PROJECT_NOT_INITIALIZED" }, true);
+  if (own && sanitizeProject(args.project) !== sanitizeProject(own)) {
     return jsonResult(
       {
-        error: `sync_project only supports the server's own project ("${deps.projectId}"); got "${args.project}"`,
+        error: `sync_project only supports the server's own project ("${own}"); got "${args.project}"`,
         code: "PROJECT_MISMATCH",
       },
       true
     );
   }
 
+  const projectId = own ?? args.project;
   const runSync = runSyncImpl ?? (await import("../commands/sync.js")).runSync;
   const token = extra?._meta?.progressToken;
   const onProgress = token !== undefined && extra?.sendNotification
@@ -50,14 +53,14 @@ export async function handleSyncProject(
       }
     : undefined;
 
-  const emb = deps.embeddingsFor ? await deps.embeddingsFor(args.project) : deps.embeddings;
+  const emb = deps.embeddingsFor ? await deps.embeddingsFor(projectId) : deps.embeddings;
   const root = deps.projectRoot;
   const { indexingInTurns, EmbedTurnTimeoutError } = await import("../commands/embed-lock.js");
   try {
     const result = await indexingInTurns(deps.embedTurnsDataDir, root, emb, (embeddings) =>
       runSync({
         root,
-        projectId: args.project,
+        projectId,
         store: deps.store,
         embeddings,
         graph: deps.graph,          // injected → ownsGraph=false → worker pool stays off in serve
@@ -80,13 +83,13 @@ export function register(server: McpServer, deps: ToolDeps): void {
       description: "Re-index changed files now (incremental, hash-gated). Streams progress when the client provides a progressToken. Can take minutes on a large cold repo.",
       inputSchema: { project: z.string().optional().describe("Must match the server's own project id, if given.") },
       outputSchema: {
-        ingested: z.number(),
-        skipped: z.number(),
-        deleted: z.number(),
-        excluded: z.number(),
-        excludedSources: z.array(z.string()),
-        scanned: z.number(),
-        embedFailed: z.number(),
+        ingested: z.number().optional(),
+        skipped: z.number().optional(),
+        deleted: z.number().optional(),
+        excluded: z.number().optional(),
+        excludedSources: z.array(z.string()).optional(),
+        scanned: z.number().optional(),
+        embedFailed: z.number().optional(),
         embedFailedSources: z.array(z.string()).optional(),
         error: z.string().optional(),
         code: z.string().optional(),

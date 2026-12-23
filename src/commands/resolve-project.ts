@@ -69,23 +69,22 @@ export function findProjectRoot(start: string = process.cwd()): string | null {
   }
 }
 
+export async function readDeclaredProjectId(root: string): Promise<string | null> {
+  try {
+    const config = JSON.parse(await readFile(join(root, CONFIG_DIR, CONFIG_FILE), "utf-8")) as { projectId?: unknown };
+    return typeof config.projectId === "string" && config.projectId.length > 0 ? config.projectId : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolve the project id for `root`: reads `.project-brain/project.json`'s
  * `.projectId`, falling back to the root directory's basename when the
  * config is missing, malformed, or lacks a `projectId` field.
  */
 export async function resolveProjectId(root: string): Promise<string> {
-  const configPath = join(root, CONFIG_DIR, CONFIG_FILE);
-  try {
-    const raw = await readFile(configPath, "utf-8");
-    const config = JSON.parse(raw) as { projectId?: string };
-    if (typeof config.projectId === "string" && config.projectId.length > 0) {
-      return config.projectId;
-    }
-  } catch {
-    // missing / unreadable / malformed config → fall through to basename
-  }
-  return basename(root);
+  return (await readDeclaredProjectId(root)) ?? basename(root);
 }
 
 /**

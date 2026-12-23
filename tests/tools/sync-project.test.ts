@@ -10,15 +10,21 @@ describe("sync_project", () => {
 
   it("refuses another project instead of writing this repo's files into its index", async () => {
     let ran = false;
-    const deps = { projectRoot: "/tmp/x", projectId: "my-app", store: {}, embeddings: {}, graph: {} } as any;
-    const run = (async () => { ran = true; return {}; }) as any;
+    const deps = { projectRoot: "/tmp/x", projectId: "my-app", declaredProjectId: "my-app", store: {}, embeddings: {}, graph: {} } as any;
+    let syncedAs = "";
+    const run = (async (opts: any) => { ran = true; syncedAs = opts.projectId; return {}; }) as any;
 
     const refused = await handleSyncProject({ project: "other" }, deps, undefined, run);
     expect((refused.structuredContent as any).code).toBe("PROJECT_MISMATCH");
     expect(ran).toBe(false);
 
     expect((await handleSyncProject({ project: "my_app" }, deps, undefined, run)).isError).toBeUndefined();
-    expect(ran).toBe(true);
+    expect(syncedAs).toBe("my-app");
+
+    ran = false;
+    const undeclared = await handleSyncProject({ project: "my-app" }, { ...deps, declaredProjectId: undefined }, undefined, run);
+    expect((undeclared.structuredContent as any).code).toBe("PROJECT_NOT_INITIALIZED");
+    expect(ran).toBe(false);
   });
 
   it("runs an injected runSync and forwards progress when a token exists", async () => {
