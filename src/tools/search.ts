@@ -1,8 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { ToolDeps } from "../types.js";
+import type { SearchResult, ToolDeps } from "../types.js";
 import { applyThreshold, mmr } from "../retrieval/rank.js";
 import { fillBudget } from "../retrieval/budget.js";
+import { FUSED_CANDIDATES, alternateKinds, balancedPool } from "../retrieval/source-kinds.js";
 import { expandQuery } from "../retrieval/query-expand.js";
 import { SCORE_THRESHOLD, MMR_LAMBDA, SEARCH_TOKEN_BUDGET, SNIPPET_MAX_LINES, HARDNESS, toolAnnotations } from "../constants.js";
 import { jsonResult, type ToolResult } from "./format.js";
@@ -28,6 +29,13 @@ interface SearchArgs {
   queryVector?: number[];
 }
 
+async function selectResults(candidates: SearchResult[], query: string, limit: number, reranker: ToolDeps["reranker"]) {
+  const reranked = await rerankPool(balancedPool(candidates, Math.max(limit * 3, 20)), query, reranker);
+  const kept = applyThreshold(reranked, SCORE_THRESHOLD);
+  const chosen = alternateKinds(kept, limit, (group, k) => mmr(group, k, MMR_LAMBDA));
+  return fillBudget(chosen, SEARCH_TOKEN_BUDGET, SNIPPET_MAX_LINES);
+}
+
 /** Handle search_context logic (exported for testing). */
 export async function handleSearch(args: SearchArgs, deps: ToolDeps): Promise<ToolResult> {
   const { project, query } = args;
@@ -41,20 +49,10 @@ export async function handleSearch(args: SearchArgs, deps: ToolDeps): Promise<To
   const vectors = cached ? [cached] : await emb.embed([query]);
   if (vectors && !cached) queryCache.set(modelKey, query, vectors[0]);
   if (!vectors) {
-    // Lexical floor: no Ollama / embeddings available. Degrade to BM25 with
-    // code-aware query expansion instead of hard-failing — same threshold/
-    // budget post-processing as the vector path, minus MMR (no vectors to
-    // diversify against).
     const ftsResults = deps.store.ftsSearch
-      ? await deps.store.ftsSearch(project, expandQuery(query), Math.max(limit * 3, 20))
+      ? await deps.store.ftsSearch(project, expandQuery(query), FUSED_CANDIDATES)
       : [];
-    const rerankedFts = await rerankPool(ftsResults, query, deps.reranker);
-    const kept = applyThreshold(rerankedFts, SCORE_THRESHOLD);
-    // mmr diversifies via lexical Jaccard on `content` and needs no vector
-    // field, so it runs unmodified on FTS results — mirrors the vector
-    // path's cap-and-diversify step instead of only capping by token budget.
-    const diverse = mmr(kept, limit, MMR_LAMBDA);
-    const results = fillBudget(diverse, SEARCH_TOKEN_BUDGET, SNIPPET_MAX_LINES);
+    const results = await selectResults(ftsResults, query, limit, deps.reranker);
     return jsonResult({
       results,
       degraded: true,
@@ -67,11 +65,8 @@ export async function handleSearch(args: SearchArgs, deps: ToolDeps): Promise<To
     await deps.store.assertDim(project, emb.dim);
   }
 
-  const fused = await deps.store.hybridSearch(project, vectors[0], query, Math.max(limit * 3, 20));
-  const reranked = await rerankPool(fused, query, deps.reranker);
-  const kept = applyThreshold(reranked, SCORE_THRESHOLD);
-  const diverse = mmr(kept, limit, MMR_LAMBDA);
-  const results = fillBudget(diverse, SEARCH_TOKEN_BUDGET, SNIPPET_MAX_LINES);
+  const fused = await deps.store.hybridSearch(project, vectors[0], query, FUSED_CANDIDATES);
+  const results = await selectResults(fused, query, limit, deps.reranker);
   return jsonResult({ results });
 }
 

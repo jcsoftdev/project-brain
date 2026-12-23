@@ -79,20 +79,30 @@ describe("search_context tool", () => {
     expect(data.results).toEqual([]);
   });
 
-  it("respects limit param — passes enlarged topK to hybridSearch", async () => {
-    const store = makeMockStore();
-    const searchSpy = { calledWith: null as any };
-    store.hybridSearch = async (_project, _vector, _text, topK) => {
-      searchSpy.calledWith = topK;
-      return mockResults.slice(0, topK);
-    };
-
-    await handleSearch(
+  it("returns at most `limit` results however many candidates are fused", async () => {
+    const result = await handleSearch(
       { project: "demo", query: "test", limit: 1 },
-      { store, embeddings: makeMockEmbeddings() }
+      { store: makeMockStore(), embeddings: makeMockEmbeddings() }
     );
-    // limit=1, so topK = Math.max(1*3, 20) = 20
-    expect(searchSpy.calledWith).toBe(20);
+    expect(JSON.parse(result.content[0].text).results).toHaveLength(1);
+  });
+
+  it("keeps the implementation in the results when docs and tests outrank it", async () => {
+    const hit = (source: string, score: number): SearchResult => ({
+      id: source, content: `body of ${source}`, source, module: "m", score,
+    });
+    const crowded = [
+      ...Array.from({ length: 40 }, (_, i) => hit(`docs/page-${i}.md`, 0.99 - i * 0.001)),
+      ...Array.from({ length: 40 }, (_, i) => hit(`tests/case-${i}.test.ts`, 0.9 - i * 0.001)),
+      hit("src/budget.ts", 0.5),
+    ];
+    const result = await handleSearch(
+      { project: "demo", query: "where is the budget decided", limit: 10 },
+      { store: makeMockStore(crowded), embeddings: makeMockEmbeddings() }
+    );
+    const sources = JSON.parse(result.content[0].text).results.map((r: { source: string }) => r.source);
+    expect(sources.slice(0, 5)).toContain("src/budget.ts");
+    expect(sources[0]).toBe("docs/page-0.md");
   });
 
   it("clamps limit 0 to the minimum (1) instead of mmr silently returning empty results", async () => {
@@ -128,19 +138,15 @@ describe("search_context tool", () => {
 
   it("clamps a limit above 50 down to 50", async () => {
     const store = makeMockStore();
-    const searchSpy = { topK: null as any };
-    store.hybridSearch = async (_project, _vector, _text, topK) => {
-      searchSpy.topK = topK;
-      return mockResults;
-    };
+    store.hybridSearch = async () =>
+      Array.from({ length: 200 }, (_, i) => ({ id: `${i}`, content: `c${i}`, source: `src/f${i}.ts`, module: "m", score: 0.9 }));
 
-    await handleSearch(
+    const result = await handleSearch(
       { project: "demo", query: "test", limit: 500 },
       { store, embeddings: makeMockEmbeddings() }
     );
 
-    // clamped to 50 -> topK = Math.max(50*3, 20) = 150
-    expect(searchSpy.topK).toBe(150);
+    expect(JSON.parse(result.content[0].text).results).toHaveLength(50);
   });
 });
 
@@ -251,8 +257,7 @@ describe("handleSearch — lexical floor (embeddings unavailable)", () => {
     // contain the raw original query text.
     expect(spy.query).toContain("getUserAuth");
     expect(spy.query).toContain("auth");
-    // topK = Math.max(limit*3, 20) = Math.max(15, 20) = 20
-    expect(spy.topK).toBe(20);
+    expect(spy.topK).toBeGreaterThan(5);
   });
 
   it("returns empty results (not an error) when ftsSearch finds nothing", async () => {
