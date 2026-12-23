@@ -23,6 +23,14 @@ const which = () => "/usr/local/bin/claude";
 const flagValue = (argv: string[], flag: string) => argv[argv.indexOf(flag) + 1];
 
 describe("createClaudeCodeClient", () => {
+  it("passes a caller's system prompt and effort, and no effort flag by default", async () => {
+    const { calls, run } = fakeRunner({ stdout: "ok" });
+    await createClaudeCodeClient({ model: "haiku", run, which, env: {}, systemPrompt: "Locate.", effort: "low" }).complete("q");
+    expect(flagValue(calls[0].argv, "--system-prompt")).toBe("Locate.");
+    expect(flagValue(calls[0].argv, "--effort")).toBe("low");
+    expect(claudeCodeArgv("haiku")).not.toContain("--effort");
+  });
+
   it("runs claude -p isolated from the owner's hooks, plugins and MCP, with the prompt on stdin", async () => {
     const { calls, run } = fakeRunner({ stdout: "## Purpose\n\nx\n" });
     const prompt = "Diff for this module in this commit:\n+secret change";

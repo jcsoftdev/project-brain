@@ -235,7 +235,8 @@ Once connected over MCP, AI assistants get these tools. The server also injects 
 
 | Tool | What it does |
 |---|---|
-| `search_context` | Semantic/conceptual lookup. Returns ranked snippets, each with a `chunk_id`. **Primary** for fuzzy/cross-file questions ("how does X work"). |
+| `search_context` | Semantic/conceptual lookup. Returns ranked snippets, each with a `chunk_id`. **Primary** for fuzzy/cross-file questions ("how does X work"). Results alternate between implementation files and docs or tests (three of the best-scored kind, then two of the other), so neither crowds the other out. |
+| `locate_code` (opt-in, `feature:locate`) | Finds the files that implement something you can describe but not name ("where do we decide X"), in any language. Haiku reads the file map (each file's path and symbol names) through your Claude Code login and returns up to 10 files with `symbol:line`; when it cannot answer within 20 seconds, the local search does. |
 | `expand_context` | Full body of a `chunk_id` from `search_context` — read this instead of re-reading whole files. |
 
 ### Lexical (keyword — no embeddings needed)
@@ -278,7 +279,7 @@ The CLI commands exit 0 for any executed query — including legitimate empty re
 
 Curated knowledge (the *why* behind the code) lives in an OKF bundle rather than in these tools — see [`okf`](#okf--knowledge-bundles-the-why-not-the-what).
 
-Routing: exact symbol → `find_symbol`; who-calls → `find_callers`; what-it-calls → `find_callees`; "what breaks if I change X" → `impact`; "how does A end up calling B" → `trace_path`; fuzzy/conceptual → `search_context` then `expand_context`; exact string/identifier you can type verbatim → `search_code`. The canonical tool list lives in `src/constants.ts` (`TOOL_CATALOG`) and is rendered into the MCP server instructions plus the global rules files for hosts not proven to surface those instructions to the model. Claude Code IS proven to surface them (they land in context on every MCP connection), so its global and per-project `CLAUDE.md` point at that live copy instead of re-embedding the catalog.
+Routing: exact symbol → `find_symbol`; who-calls → `find_callers`; what-it-calls → `find_callees`; "what breaks if I change X" → `impact`; "how does A end up calling B" → `trace_path`; fuzzy/conceptual → `search_context` then `expand_context`; "where do we do X" without a name → `locate_code` when enabled; exact string/identifier you can type verbatim → `search_code`. The canonical tool list lives in `src/constants.ts` (`TOOL_CATALOG`) and is rendered into the MCP server instructions plus the global rules files for hosts not proven to surface those instructions to the model. Claude Code IS proven to surface them (they land in context on every MCP connection), so its global and per-project `CLAUDE.md` point at that live copy instead of re-embedding the catalog.
 
 ## Reranking (optional)
 
@@ -350,6 +351,7 @@ Every context-economy feature is its own unit in the `setup` checklist, ticked b
 | `feature:search-gate` | per-prompt search skips non-code prompts, caps hits, floors reranker scores | nothing extra |
 | `config:mcp-prune` | disables MCP servers a project never uses | nothing |
 | `config:mcp-prune-jev` | opt-in: lets prune ask Jev about registered projects with little history | each unused server's name and tool names, the project's stack and unscoped dependency names, to api.typesafe.ai, with a TypeSafe token |
+| `feature:locate` | opt-in: adds the `locate_code` tool and suggests it on "where do we do X?" prompts; `PROJECT_BRAIN_LOCATE=0` forces it off | on each call, the question plus the project's file paths and symbol names (never file contents), to Anthropic through your Claude Code login |
 | `config:context-slim` | moves large user sections of CLAUDE.md into skills | nothing |
 | `tui:context-gate` | leaves out hook-injected context the prompt does not need | your prompt and the injected text it judges (head and tail of each piece), to api.typesafe.ai, with a TypeSafe token |
 | git post-commit hook (written by `init`, not a setup unit) | runs `sync --changed-only && conceptualize` in the background after every commit | the commit message, each touched module's full diff (up to 5 modules per commit) and that module's current concept doc, to the backend `config:concept-provider` chose: **anthropic** (default) sends them to the Anthropic API, only when Anthropic credentials resolve (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ant auth login`); **claude-code** sends them to Anthropic through your Claude Code login (`claude -p`, haiku, your subscription quota, no API key); **ollama** sends nothing — `qwen3.5:4b` on the local Ollama writes the doc. A missing backend skips the commit's modules with one line in `.project-brain/sync.log`. Turn it off with the `feature:conceptualize` setup unit, or `PROJECT_BRAIN_CONCEPTUALIZE=0` |

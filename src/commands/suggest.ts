@@ -2,6 +2,7 @@ import { isTrivialPrompt } from "./trivial-prompt.js";
 import { pickSkill, pickSuggestions } from "../skills/picker.js";
 import type { SharedQuery } from "../skills/semantic.js";
 import { judgeContext, parseContextInput, recordContextGateHealth, type ContextJudgeDeps } from "../skills/context-gate.js";
+import { locateHintFor } from "../hooks/locate-hint.js";
 import { fencedForGate } from "../hooks/gate-fence.js";
 
 /**
@@ -98,6 +99,7 @@ export interface SuggestDeps {
   upgradeNotice?: (input: HookInput) => Promise<{ text: string; commit: () => Promise<void> } | null>;
   /** The once-per-upgrade "new setup units" block, or null. Injectable for tests. */
   whatsNew?: () => Promise<{ text: string; commit: () => Promise<void> } | null>;
+  locateHint?: (prompt: string, projectDir: string) => string | null;
   /** Records whether a Jev skill request was answered. Only the CLI entry passes one, so a test never writes the real file. */
   recordHealth?: (ok: boolean) => Promise<unknown>;
 }
@@ -366,6 +368,8 @@ export async function runSuggest(raw: string, deps: SuggestDeps = {}): Promise<v
     const vector = budgetedVector(prompt, projectDir, queryEmbedding, embedBudgetMs);
 
     const alreadyShown = import("../hooks/injected.js").then((m) => m.liveHookOutput(input.transcriptPath), () => null);
+    const locateHint = (deps.locateHint ?? locateHintFor)(prompt, projectDir);
+    if (locateHint && !alreadySuggested((await alreadyShown) ?? "", locateHint)) out.push(locateHint);
     const task = await taskContextFor(input, deps);
     // Nothing to wait for in the Jev round trip: print the notice now so a slow pick cannot cost it.
     if (!task) await flush(null);

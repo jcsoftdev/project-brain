@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../src/server.js";
 import { SERVER_INSTRUCTIONS, GRAPH_DB_FILE } from "../src/constants.js";
+import { setFeature } from "../src/features.js";
 import { openGraphDb } from "../src/graph/db.js";
 import { GraphStore } from "../src/graph/store.js";
 import type { EmbeddingClient } from "../src/types.js";
@@ -141,6 +142,16 @@ describe("Server", () => {
       expect(toolNames).toContain(name);
     }
     expect(toolNames.length).toBe(21);
+  });
+
+  it("adds locate_code only when its opt-in feature is on", async () => {
+    const dataDir = join(project, "locate-home");
+    const options = { dbPath: join(project, "data"), projectRoot: project, embeddings: stubEmbeddings, dataDir };
+    expect((await createServer(options)).toolNames).not.toContain("locate_code");
+    await setFeature(dataDir, "locate", true);
+    const { server, toolNames } = await createServer(options);
+    expect(toolNames).toContain("locate_code");
+    expect((server as unknown as { _registeredTools: Record<string, unknown> })._registeredTools).toHaveProperty("locate_code");
   });
 
   it("wires SERVER_INSTRUCTIONS into the server (instructions const is passed)", async () => {

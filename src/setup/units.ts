@@ -1800,6 +1800,16 @@ export function featureUnits(): SetupUnit[] {
         "Unticked, nothing is sent and the hook only syncs. PROJECT_BRAIN_CONCEPTUALIZE=0 also turns it off",
     }),
     conceptProviderUnit(),
+    featureUnit({
+      id: "feature:locate",
+      feature: "locate",
+      label: "Locate code with Haiku (opt-in)",
+      description:
+        "opt-in, off unless ticked or PROJECT_BRAIN_LOCATE=1 (=0 forces it off); adds the locate_code tool, which answers \"where do we do X?\" by having Haiku read the project's file map, and suggests it on such prompts. " +
+        "Each call sends the question plus the project's file paths and symbol names, never file contents, to Anthropic through your Claude Code login on your subscription quota; without it the local search answers. " +
+        "Open sessions see the tool after `/mcp reconnect all`",
+      optIn: true,
+    }),
   ];
 }
 

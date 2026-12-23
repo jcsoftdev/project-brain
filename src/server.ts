@@ -25,6 +25,9 @@ import { register as registerArchitecture } from "./tools/architecture.js";
 import { register as registerSyncProject } from "./tools/sync-project.js";
 import { register as registerOkfCandidates } from "./tools/okf-candidates.js";
 import { register as registerOkfWrite } from "./tools/okf-write.js";
+import { LOCATE_TOOL_NAME, register as registerLocate } from "./tools/locate.js";
+import { createLocateLlm } from "./locate/locate.js";
+import { featureEnabled } from "./features.js";
 import { openGraphDb } from "./graph/db.js";
 import { GraphStore } from "./graph/store.js";
 import { GraphCache } from "./graph/cache.js";
@@ -198,6 +201,8 @@ export async function createServer(options: ServerOptions = {}) {
   registerSyncProject(server, deps);
   registerOkfCandidates(server, deps);
   registerOkfWrite(server, deps);
+  const locateEnabled = featureEnabled("locate", registryDir);
+  if (locateEnabled) registerLocate(server, deps, createLocateLlm());
 
   const toolNames = [
     "search_context",
@@ -221,6 +226,7 @@ export async function createServer(options: ServerOptions = {}) {
     "sync_project",
     "okf_candidates",
     "okf_write",
+    ...(locateEnabled ? [LOCATE_TOOL_NAME] : []),
   ];
 
   // foreignGraphs is returned, not kept private: it holds live SQLite handles
