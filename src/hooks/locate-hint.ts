@@ -5,9 +5,10 @@ import { featureEnabled } from "../features.js";
 const MAX_QUESTION_CHARS = 400;
 
 const LOCATE_QUESTION: RegExp[] = [
-  /\bwhere\s+(is|are|do|does|did|we|can|should)\b/i,
+  /(^|[.!?:]\s+|\b(find|find out|show me|tell me|know|check|locate|see|search)\s+)where('s|\s+(is|are|do|does|did|we|can|should))\b/i,
   /\b(which|what)\s+(file|function|module|class|part|code)\b/i,
-  /(?<!\p{L})d[oó]nde\s+(se|est[aá]n?|hace(mos|n)?|hay|va|vive|queda|\p{L}+(mos|n|a|e))(?!\p{L})/iu,
+  /(?<!\p{L})dónde(?!\p{L})/iu,
+  /(^|[¿.!?:]\s*|(?<!\p{L})(busca|encuentra|dime|ubica|revisa|mira|sabes|saber)\s+)donde\s/iu,
   /(?<!\p{L})(qu[eé]|cu[aá]l)\s+(archivo|funci[oó]n|m[oó]dulo|clase|parte)(?!\p{L})/iu,
 ];
 

@@ -378,6 +378,8 @@ function findStale(anchors: ResolvedAnchor[], clock: CodeClock, now: Date): {
 const TEST_DIRS = new Set(["test", "tests", "__tests__", "spec", "specs", "__mocks__", "fixtures"]);
 /** Filename infixes every mainstream runner (or fake/mock convention) uses to mark such a file. */
 const TEST_INFIXES = [".test.", ".spec.", "_test.", "_spec.", ".fake.", ".mock."];
+const TEST_NAME = /^(test_.+|conftest)\.py$|[a-z0-9]Tests?\.(java|kt|swift|cs|scala|php)$/;
+const TEST_TARGET_DIR = /^e2e$|[A-Za-z0-9.]Tests$/;
 
 /**
  * Whether a path belongs to a test or fake/mock tree.
@@ -391,8 +393,8 @@ const TEST_INFIXES = [".test.", ".spec.", "_test.", "_spec.", ".fake.", ".mock."
 export function looksLikeTest(path: string): boolean {
   const segments = path.split("/");
   const name = segments[segments.length - 1] ?? "";
-  if (TEST_INFIXES.some((infix) => name.includes(infix))) return true;
-  return segments.slice(0, -1).some((segment) => TEST_DIRS.has(segment));
+  if (TEST_INFIXES.some((infix) => name.includes(infix)) || TEST_NAME.test(name)) return true;
+  return segments.slice(0, -1).some((segment) => TEST_DIRS.has(segment) || TEST_TARGET_DIR.test(segment));
 }
 
 /**

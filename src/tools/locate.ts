@@ -19,7 +19,7 @@ const presentFile = ({ path, symbols }: FileSymbols) => ({
 });
 
 async function searchedPaths(question: string, project: string, deps: ToolDeps, limit: number): Promise<string[]> {
-  const result = await handleSearch({ project, query: question, limit }, deps);
+  const result = await handleSearch({ project, query: question, limit }, { ...deps, reranker: undefined });
   if (result.isError) return [];
   const { results = [] } = result.structuredContent as { results?: { source: string }[] };
   return [...new Set(results.map((r) => r.source))].filter(isImplementationSource);

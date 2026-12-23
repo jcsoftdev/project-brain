@@ -25,11 +25,17 @@ describe("isLocateQuestion", () => {
     "busca dónde está el límite de reintentos",
     "¿En qué archivo se calcula el precio?",
     "donde evitamos indexar dos veces",
+    "dónde validas el token",
+    "¿dónde lo validamos?",
+    "where's the login handled",
+    "find where we check the token",
   ])("recognises %p", (p) => expect(isLocateQuestion(p)).toBe(true));
   it.each([
     "fix the login bug",
     "add a retry in cases where the server fails",
     "implementa el paso 1",
+    "Add a page where we can list invoices",
+    "arregla el bug donde la tabla no carga",
     "ok",
     `where is this from? ${"log line ".repeat(80)}`,
   ])("ignores %p", (p) => expect(isLocateQuestion(p)).toBe(false));

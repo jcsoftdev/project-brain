@@ -104,6 +104,14 @@ describe("handleLocate", () => {
     expect(llm.prompts).toHaveLength(1);
     expect(llm.prompts[0]).not.toContain("tests/hooks");
   });
+  it("never hands file contents to a configured reranker, even when falling back", async () => {
+    let calls = 0;
+    const reranker = { rerank: async () => (calls++, null) };
+    const out = (await handleLocate({ question: "where do we write files" }, { ...deps, reranker } as unknown as ToolDeps, failing))
+      .structuredContent as Record<string, any>;
+    expect(out.mode).toBe("search");
+    expect(calls).toBe(0);
+  });
   it("reports an unknown project without calling the model", async () => {
     const llm = answering("[]");
     expect((await ask(llm, "ghost")).code).toBe("PROJECT_NOT_FOUND");

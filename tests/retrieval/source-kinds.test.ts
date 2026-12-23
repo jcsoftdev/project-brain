@@ -9,10 +9,11 @@ const code = (n: number, from: number) => Array.from({ length: n }, (_, i) => hi
 const docs = (n: number, from: number) => Array.from({ length: n }, (_, i) => hit(`docs/d${i}.md`, from - i * 0.01));
 
 describe("isImplementationSource", () => {
-  it.each(["src/a.ts", "lib/main.rs", ".github/workflows/ci.yml", "src/latest/release.py"])("accepts %s", (s) => {
+  it.each(["src/a.ts", "lib/main.rs", ".github/workflows/ci.yml", "src/latest/release.py", "src/contest.py", "src/Latest.java"])("accepts %s", (s) => {
     expect(isImplementationSource(s)).toBe(true);
   });
-  it.each(["README.md", "docs/a.pdf", "concept:src.md", "tests/a.test.ts", "src/a.spec.ts", "meeting-note"])("rejects %s", (s) => {
+  it.each(["README.md", "docs/a.pdf", "concept:src.md", "tests/a.test.ts", "src/a.spec.ts", "meeting-note", "pkg/test_auth.py", "conftest.py",
+    "MyAppTests/Login.swift", "Api.Tests/User.cs", "app/LoginTest.java", "e2e/login.ts"])("rejects %s", (s) => {
     expect(isImplementationSource(s)).toBe(false);
   });
 });
