@@ -51,6 +51,10 @@ describe("Integration: graceful degradation", () => {
   });
 
   it("search_context degrades to the lexical floor when embeddings down", async () => {
+    await handleIngest(
+      { project: "demo", content: "Auth logic", source: "auth.ts", module: "auth" },
+      { store, embeddings: workingEmbeddings }
+    );
     const deps: ToolDeps = { store, embeddings: unavailableEmbeddings };
 
     const result = await handleSearch(
@@ -61,8 +65,6 @@ describe("Integration: graceful degradation", () => {
     const data = JSON.parse(result.content[0].text);
     expect(data.degraded).toBe(true);
     expect(data.mode).toBe("lexical");
-    // No FTS index synced in this empty temp store — honest empty result,
-    // not a crash.
     expect(data.results).toEqual([]);
   });
 

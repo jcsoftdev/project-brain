@@ -30,15 +30,13 @@ export function graphUnavailable(): ToolResult {
   return jsonResult({ error: "graph store not available", code: "GRAPH_UNAVAILABLE" }, true);
 }
 
-export function projectNotFound(project: string, missing: string, payload: Record<string, unknown> = {}): ToolResult {
-  return jsonResult(
-    {
-      ...payload,
-      error:
-        `project "${project}" is not registered, or has no ${missing} yet. ` +
-        `Run \`project-brain init\` in that project, then \`project-brain sync\`.`,
-      code: "PROJECT_NOT_FOUND",
-    },
-    true
+export function projectNotFoundMessage(project: string, missing: string): string {
+  return (
+    `project "${project}" is not registered, or has no ${missing} yet. ` +
+    `Run \`project-brain init\` in that project, then \`project-brain sync\`.`
   );
+}
+
+export function projectNotFound(project: string, missing: string, payload: Record<string, unknown> = {}): ToolResult {
+  return jsonResult({ ...payload, error: projectNotFoundMessage(project, missing), code: "PROJECT_NOT_FOUND" }, true);
 }

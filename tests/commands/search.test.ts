@@ -258,19 +258,6 @@ describe("search command", () => {
       expect(output).toHaveLength(0);
     });
 
-    it("reports a project with no index only to a caller that asks for errors", async () => {
-      const { runSearch } = await import("../../src/commands/search.js");
-      const args = { query: "auth", project: "ghost", limit: 8 };
-      const deps = { store: makeStore([]), embeddings: makeEmbeddings(true) };
-      const errors: string[] = [];
-
-      await runSearch(args, deps);
-      await runSearch(args, { ...deps, reportError: (message) => errors.push(message) });
-
-      expect(output).toEqual([]);
-      expect(errors).toEqual([expect.stringContaining('project "ghost" is not registered')]);
-    });
-
     it("includes line range in output when present", async () => {
       const { runSearch } = await import("../../src/commands/search.js");
 

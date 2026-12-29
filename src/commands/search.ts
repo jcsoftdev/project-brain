@@ -2,6 +2,7 @@ import type { EmbeddingClient, VectorStore } from "../types.js";
 import type { Reranker } from "../rerank/jev.js";
 import { featureEnabled } from "../features.js";
 import { handleSearch } from "../tools/search.js";
+import { unindexedMessage } from "../tools/search-scope.js";
 import { isNonCodePrompt } from "./trivial-prompt.js";
 import { withoutScores } from "../hooks/injected.js";
 
@@ -86,7 +87,6 @@ export interface SearchDeps {
    * exactly as it would print now is not injected again. Null or absent dedups nothing.
    */
   alreadyShown?: Promise<string | null> | string | null;
-  reportError?: (message: string) => void;
 }
 
 export interface Hit {
@@ -138,11 +138,7 @@ export async function runSearch(args: SearchArgs, deps: SearchDeps): Promise<voi
     const result = await handleSearch({ project, query, limit, queryVector }, deps);
 
     // Embeddings unavailable or retrieval error → print nothing
-    if (result.isError) {
-      const { error } = result.structuredContent as { error?: string };
-      if (error) deps.reportError?.(error);
-      return;
-    }
+    if (result.isError) return;
 
     const parsed = JSON.parse(result.content[0].text) as { results?: Hit[] };
 
@@ -258,6 +254,9 @@ export async function execute(
         const { createReranker } = await import("../rerank/factory.js");
 
         const store = new LanceDbStore(DB_PATH);
+        const unindexed = useStdin ? null : await unindexedMessage(store, project);
+        if (unindexed) return failCommand(unindexed);
+
         // Read the project's actual indexed model — the registry default
         // (dim 1024) is only correct for projects that happen to use it.
         // A stale/wrong dim here defeats handleSearch's null-check-triggered
@@ -295,10 +294,7 @@ export async function execute(
         const maxHits = envNumber("PROJECT_BRAIN_SEARCH_MAX_HITS", HOOK_MAX_HITS, (n) => Number.isInteger(n) && n > 0);
         const hookGate = useStdin && gate ? { minScore, maxHits } : {};
 
-        await runSearch({ query, project, limit, ...hookGate }, {
-          store, embeddings, dbPath: DB_PATH, reranker, alreadyShown,
-          ...(useStdin ? {} : { reportError: failCommand }),
-        });
+        await runSearch({ query, project, limit, ...hookGate }, { store, embeddings, dbPath: DB_PATH, reranker, alreadyShown });
       };
 
       // Skill/tool suggestions are not made here: `project-brain suggest --stdin` owns them,
