@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { GraphStore } from "../graph/store.js";
 import type { GraphDeps } from "../types.js";
-import { jsonResult, graphUnavailable, type ToolResult } from "./format.js";
+import { graphUnavailable, projectNotFound, type ToolResult } from "./format.js";
 
 /** Reported project id when the server could not determine its own. */
 export const UNKNOWN_PROJECT = "unknown";
@@ -50,18 +50,7 @@ export async function resolveGraphScope(deps: GraphDeps, project?: string): Prom
 
   const graph = deps.graphFor ? await deps.graphFor(project) : null;
   if (!graph) {
-    return {
-      ok: false,
-      result: jsonResult(
-        {
-          error:
-            `project "${project}" is not registered, or has no structural index yet. ` +
-            `Run \`project-brain init\` in that project, then \`project-brain sync\`.`,
-          code: "PROJECT_NOT_FOUND",
-        },
-        true
-      ),
-    };
+    return { ok: false, result: projectNotFound(project, "structural index") };
   }
   return { ok: true, graph, project };
 }

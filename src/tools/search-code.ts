@@ -5,6 +5,7 @@ import { jsonResult, type ToolResult } from "./format.js";
 import { toolAnnotations } from "../constants.js";
 import { PROJECT_ARG } from "./graph-scope.js";
 import { withOwnProject } from "./own-project.js";
+import { unindexedProject } from "./search-scope.js";
 
 interface SearchCodeArgs {
   project: string;
@@ -19,7 +20,7 @@ export async function handleSearchCode(args: SearchCodeArgs, deps: SearchCodeDep
   }
   const limit = Math.min(Math.max(args.limit ?? 10, 1), 50);
   const results = await deps.store.ftsSearch(args.project, args.query, limit);
-  return jsonResult({ results });
+  return (await unindexedProject(deps.store, args.project, results)) ?? jsonResult({ results });
 }
 
 /** Register search_code tool with MCP server. */

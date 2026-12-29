@@ -73,6 +73,12 @@ describe("tools called without a project", () => {
     expect((refused.structuredContent as { code: string }).code).toBe("PROJECT_MISMATCH");
   });
 
+  it.each(["search_context", "search_code"])("%s reports a project with no index as an error the client can read", async (name) => {
+    const missing = await client.callTool({ name, arguments: { project: "ghost", query: "cores" } });
+    expect(missing.isError).toBe(true);
+    expect((missing.structuredContent as { code: string }).code).toBe("PROJECT_NOT_FOUND");
+  });
+
   it("an explicit project wins", () => {
     expect(withOwnProject({ project: "other" }, { declaredProjectId: "own" }).project).toBe("other");
   });

@@ -2,6 +2,7 @@ import type { EmbeddingClient, VectorStore } from "../types.js";
 import type { Reranker } from "../rerank/jev.js";
 import { featureEnabled } from "../features.js";
 import { handleSearch } from "../tools/search.js";
+import { unindexedMessage } from "../tools/search-scope.js";
 import { isNonCodePrompt } from "./trivial-prompt.js";
 import { withoutScores } from "../hooks/injected.js";
 
@@ -163,6 +164,11 @@ export async function runSearch(args: SearchArgs, deps: SearchDeps): Promise<voi
   }
 }
 
+function failCommand(message: string): void {
+  console.error(message);
+  process.exitCode = 1;
+}
+
 /** CLI entry point for the search command. */
 export async function execute(
   args: string[],
@@ -234,18 +240,9 @@ export async function execute(
       const searchPart = async (): Promise<void> => {
         // Resolve projectId from cwd config if not supplied
         if (!project) {
-          const { readFile } = await import("node:fs/promises");
-          const { join } = await import("node:path");
-          const configPath = join(process.cwd(), ".project-brain", "project.json");
-          try {
-            const raw = await readFile(configPath, "utf-8");
-            const config = JSON.parse(raw) as { projectId?: string };
-            project = config.projectId;
-          } catch {
-            // No config → use cwd basename as fallback
-            const { basename } = await import("node:path");
-            project = basename(process.cwd());
-          }
+          const { findProjectRoot, resolveProjectId } = await import("./resolve-project.js");
+          const cwd = process.cwd();
+          project = await resolveProjectId(useStdin ? cwd : findProjectRoot(cwd) ?? cwd);
         }
 
         if (!project) return;
@@ -257,6 +254,9 @@ export async function execute(
         const { createReranker } = await import("../rerank/factory.js");
 
         const store = new LanceDbStore(DB_PATH);
+        const unindexed = useStdin ? null : await unindexedMessage(store, project);
+        if (unindexed) return failCommand(unindexed);
+
         // Read the project's actual indexed model — the registry default
         // (dim 1024) is only correct for projects that happen to use it.
         // A stale/wrong dim here defeats handleSearch's null-check-triggered

@@ -69,14 +69,23 @@ describe("search_context tool", () => {
     expect(data.results.length).toBeGreaterThan(0);
   });
 
-  it("returns empty results for non-existent project", async () => {
+  it("returns empty results when an indexed project has no match", async () => {
     const result = await handleSearch(
-      { project: "ghost", query: "test" },
+      { project: "demo", query: "test" },
       { store: makeMockStore([]), embeddings: makeMockEmbeddings() }
     );
     expect(result.isError).toBeFalsy();
     const data = JSON.parse(result.content[0].text);
     expect(data.results).toEqual([]);
+  });
+
+  it.each([true, false])("reports a project with no index as an error (embeddings available: %p)", async (available) => {
+    const store = { ...makeMockStore([]), countChunks: async () => 0 };
+    const result = await handleSearch({ project: "ghost", query: "test" }, { store, embeddings: makeMockEmbeddings(available) });
+    expect(result.isError).toBe(true);
+    const data = JSON.parse(result.content[0].text);
+    expect(data.code).toBe("PROJECT_NOT_FOUND");
+    expect(data.error).toContain("ghost");
   });
 
   it("returns at most `limit` results however many candidates are fused", async () => {
