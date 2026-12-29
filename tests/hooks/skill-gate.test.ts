@@ -52,6 +52,7 @@ describe("skill-gate", () => {
     const { ctx } = fakeContext();
     expect(await skillGateOutput(call("Write", { file_path: "/repo/README.md" }), ctx)).toBeNull();
     expect(await skillGateOutput(call("Edit", { file_path: "/repo/package.json" }), ctx)).toBeNull();
+    expect(await skillGateOutput(call("Edit", { file_path: "/repo/theme.css" }), ctx)).toBeNull();
   });
 
   it("asks for work-unit-commits only when the commit is over 400 changed lines", async () => {

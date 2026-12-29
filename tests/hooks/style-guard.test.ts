@@ -11,13 +11,19 @@ import { skillBody } from "../../src/style-guard/skill-text.js";
 describe("classifyPath", () => {
   const cases: Array<[string, ReturnType<typeof classifyPath>]> = [
     ["/p/src/a.ts", { kind: "apply", skills: ["brain-style"] }],
-    ["/p/src/A.TSX", { kind: "apply", skills: ["brain-style"] }],
+    ["/p/src/A.TSX", { kind: "apply", skills: ["brain-style", "brain-unslop-ui"] }],
+    ["/p/src/A.test.tsx", { kind: "apply", skills: ["brain-style"] }],
+    ["/p/theme.scss", { kind: "apply", skills: ["brain-unslop-ui"] }],
+    ["/p/index.html", { kind: "apply", skills: ["brain-unslop-ui"] }],
+    ["/p/views/home.blade.php", { kind: "apply", skills: ["brain-style", "brain-unslop-ui"] }],
+    ["/p/HomeView.swift", { kind: "apply", skills: ["brain-style", "brain-unslop-ui"] }],
+    ["/p/HomeViewModel.swift", { kind: "apply", skills: ["brain-style"] }],
+    ["/p/lib/home_page.dart", { kind: "apply", skills: ["brain-style", "brain-unslop-ui"] }],
     ["/p/main.py", { kind: "apply", skills: ["brain-style"] }],
     ["/p/README.md", { kind: "skip" }],
     ["/p/package.json", { kind: "skip" }],
     ["/p/bun.lock", { kind: "skip" }],
     ["/p/Dockerfile", { kind: "unknown" }],
-    ["/p/theme.scss", { kind: "unknown" }],
   ];
   it.each(cases)("%s", (path, expected) => expect(classifyPath(path)).toEqual(expected));
 });
@@ -85,6 +91,15 @@ describe("styleGuardInjection", () => {
     expect(await styleGuardInjection(edit("/p/b.ts"), ctx)).toBeNull();
     expect(await styleGuardInjection(edit("/p/b.ts", { agent_id: "ag-1" }), ctx)).toContain("RULES");
     expect(await styleGuardInjection({ ...edit("/p/b.ts"), session_id: "s2" }, ctx)).toContain("RULES");
+  });
+
+  it("adds the interface rules on the first interface edit, after the code rules were given", async () => {
+    const ctx = memoryContext({ readSkill: async (skill) => `---\nname: ${skill}\n---\nRULES OF ${skill}` });
+    expect(await styleGuardInjection(edit("/p/a.ts"), ctx)).not.toContain("brain-unslop-ui");
+    const first = await styleGuardInjection(edit("/p/Page.tsx"), ctx);
+    expect(first).toContain("RULES OF brain-unslop-ui");
+    expect(first).not.toContain("RULES OF brain-style");
+    expect(await styleGuardInjection(edit("/p/theme.css"), ctx)).toBeNull();
   });
 
   it("stays silent for non-code files without asking Jev", async () => {

@@ -16,7 +16,10 @@ export const REQUIREMENTS = {
 const REVIEW_DESCRIPTION = /^\s*(?:[\w.-]+:\s*)?(?:review|refute)\b(?!-)/i;
 const REVIEW_AGENT = /^review-/;
 
-export const isCodeEdit = (filePath: string): boolean => classifyPath(filePath).kind === "apply";
+export const isCodeEdit = (filePath: string): boolean => {
+  const verdict = classifyPath(filePath);
+  return verdict.kind === "apply" && verdict.skills.includes("brain-style");
+};
 
 export const isReviewDelegation = (description: string, subagentType: string): boolean =>
   REVIEW_DESCRIPTION.test(description) || REVIEW_AGENT.test(subagentType);
