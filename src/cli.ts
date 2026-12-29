@@ -648,7 +648,7 @@ switch (command) {
     // running in the background keeps this process alive well past the
     // race (observed: 10s+ in createEmbeddingClient alone), defeating the
     // whole point of the hook's "must never hang a prompt" guarantee.
-    process.exit(0);
+    process.exit();
     break;
   }
   case "suggest": {

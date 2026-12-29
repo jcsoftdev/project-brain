@@ -22,7 +22,7 @@ describe("handlers emit structuredContent", () => {
     expect(r.structuredContent).toEqual({ source: "s", status: "deleted" });
   });
   it("search_context lexical-degraded path carries structuredContent", async () => {
-    const deps = { embeddings: { embed: async () => null, dim: 4 }, store: {} } as any;
+    const deps = { embeddings: { embed: async () => null, dim: 4 }, store: { countChunks: async () => 1 } } as any;
     const r = await handleSearch({ project: "p", query: "q" }, deps);
     expect(r.isError).toBeFalsy();
     expect((r.structuredContent as any).degraded).toBe(true);

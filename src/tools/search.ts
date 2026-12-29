@@ -11,6 +11,7 @@ import { QueryEmbedCache } from "../embeddings/query-cache.js";
 import { rerankPool } from "../rerank/apply.js";
 import { PROJECT_ARG } from "./graph-scope.js";
 import { withOwnProject } from "./own-project.js";
+import { unindexedProject } from "./search-scope.js";
 
 const LEXICAL_DEGRADED_NOTE =
   "Embeddings unavailable — showing keyword (BM25) results. Conceptual matches may be missed; start Ollama for full semantic search.";
@@ -54,6 +55,8 @@ export async function handleSearch(args: SearchArgs, deps: ToolDeps): Promise<To
     const ftsResults = deps.store.ftsSearch
       ? await deps.store.ftsSearch(project, expandQuery(query), FUSED_CANDIDATES)
       : [];
+    const unindexed = await unindexedProject(deps.store, project, ftsResults);
+    if (unindexed) return unindexed;
     const results = await selectResults(ftsResults, query, limit, deps.reranker);
     return jsonResult({
       results,
@@ -68,6 +71,8 @@ export async function handleSearch(args: SearchArgs, deps: ToolDeps): Promise<To
   }
 
   const fused = await deps.store.hybridSearch(project, vectors[0], query, FUSED_CANDIDATES);
+  const unindexed = await unindexedProject(deps.store, project, fused);
+  if (unindexed) return unindexed;
   const results = await selectResults(fused, query, limit, deps.reranker);
   return jsonResult({ results });
 }
@@ -98,6 +103,8 @@ export function register(server: McpServer, deps: ToolDeps): void {
         degraded: z.boolean().optional(),
         mode: z.literal("lexical").optional(),
         note: z.string().optional(),
+        error: z.string().optional(),
+        code: z.string().optional(),
       },
       annotations: toolAnnotations("search_context"),
     },

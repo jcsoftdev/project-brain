@@ -86,6 +86,7 @@ export interface SearchDeps {
    * exactly as it would print now is not injected again. Null or absent dedups nothing.
    */
   alreadyShown?: Promise<string | null> | string | null;
+  reportError?: (message: string) => void;
 }
 
 export interface Hit {
@@ -137,7 +138,11 @@ export async function runSearch(args: SearchArgs, deps: SearchDeps): Promise<voi
     const result = await handleSearch({ project, query, limit, queryVector }, deps);
 
     // Embeddings unavailable or retrieval error → print nothing
-    if (result.isError) return;
+    if (result.isError) {
+      const { error } = result.structuredContent as { error?: string };
+      if (error) deps.reportError?.(error);
+      return;
+    }
 
     const parsed = JSON.parse(result.content[0].text) as { results?: Hit[] };
 
@@ -161,6 +166,11 @@ export async function runSearch(args: SearchArgs, deps: SearchDeps): Promise<voi
     }
     return;
   }
+}
+
+function failCommand(message: string): void {
+  console.error(message);
+  process.exitCode = 1;
 }
 
 /** CLI entry point for the search command. */
@@ -234,18 +244,9 @@ export async function execute(
       const searchPart = async (): Promise<void> => {
         // Resolve projectId from cwd config if not supplied
         if (!project) {
-          const { readFile } = await import("node:fs/promises");
-          const { join } = await import("node:path");
-          const configPath = join(process.cwd(), ".project-brain", "project.json");
-          try {
-            const raw = await readFile(configPath, "utf-8");
-            const config = JSON.parse(raw) as { projectId?: string };
-            project = config.projectId;
-          } catch {
-            // No config → use cwd basename as fallback
-            const { basename } = await import("node:path");
-            project = basename(process.cwd());
-          }
+          const { findProjectRoot, resolveProjectId } = await import("./resolve-project.js");
+          const cwd = process.cwd();
+          project = await resolveProjectId(useStdin ? cwd : findProjectRoot(cwd) ?? cwd);
         }
 
         if (!project) return;
@@ -294,7 +295,10 @@ export async function execute(
         const maxHits = envNumber("PROJECT_BRAIN_SEARCH_MAX_HITS", HOOK_MAX_HITS, (n) => Number.isInteger(n) && n > 0);
         const hookGate = useStdin && gate ? { minScore, maxHits } : {};
 
-        await runSearch({ query, project, limit, ...hookGate }, { store, embeddings, dbPath: DB_PATH, reranker, alreadyShown });
+        await runSearch({ query, project, limit, ...hookGate }, {
+          store, embeddings, dbPath: DB_PATH, reranker, alreadyShown,
+          ...(useStdin ? {} : { reportError: failCommand }),
+        });
       };
 
       // Skill/tool suggestions are not made here: `project-brain suggest --stdin` owns them,
