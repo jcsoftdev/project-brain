@@ -138,6 +138,7 @@ const SKILL_DESCRIPTIONS: Record<string, string> = {
   "brain-okf": "records the reasoning behind code as an Open Knowledge Format concept",
   "brain-record": "records a branch's flow as video evidence for a PR or ticket",
   "brain-style": "keeps generated code architecture-first and declarative — no comments, the why goes to the commit or the knowledge bundle",
+  "brain-unslop-ui": "keeps an interface from looking AI-generated, while it is built and when it is cleaned up",
   "brain-ux-redesign": "walks real user tasks, measures how each screen spends its space, diagnoses the UX with evidence, redesigns the flows and plans their validation",
   "brain-visual-qa": "audits a rendered UI like a designer, scores it, fixes findings one commit each",
   "brain-worktree": "gives an isolated worktree its own brain and its own port",
@@ -741,8 +742,8 @@ export function guidanceUnits(): SetupUnit[] {
       id: "hooks:style-guard",
       label: "Coding rules guard",
       description:
-        "the first time an agent (the session or a sub-agent) edits a code file, injects the installed brain-style skill " +
-        "so the rules arrive when code is written (Claude Code only); warn-only, local, once per session and agent; " +
+        "the first time an agent (the session or a sub-agent) edits a code file, injects the installed brain-style skill, " +
+        "and the first time it edits an interface file, brain-unslop-ui, so the rules arrive when the work is done (Claude Code only); warn-only, local, once per session and agent; " +
         "for a file type it cannot classify and with a TypeSafe token it asks Jev, sending only the file path to api.typesafe.ai",
       probe: "project-brain style-guard",
       strictOf: () => false,

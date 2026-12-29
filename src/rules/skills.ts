@@ -17,6 +17,9 @@ import visualQaSkillMd from "../../templates/skills/brain-visual-qa/SKILL.md" wi
 import visualQaAudit from "../../templates/skills/brain-visual-qa/references/audit.md" with { type: "text" };
 import visualQaProbes from "../../templates/skills/brain-visual-qa/references/probes.md" with { type: "text" };
 import visualQaFixLoop from "../../templates/skills/brain-visual-qa/references/fix-loop.md" with { type: "text" };
+import unslopUiSkillMd from "../../templates/skills/brain-unslop-ui/SKILL.md" with { type: "text" };
+import unslopUiCatalog from "../../templates/skills/brain-unslop-ui/references/catalog.md" with { type: "text" };
+import unslopUiMeasure from "../../templates/skills/brain-unslop-ui/references/measure.md" with { type: "text" };
 import bugHuntSkillMd from "../../templates/skills/brain-bug-hunt/SKILL.md" with { type: "text" };
 import bugHuntReport from "../../templates/skills/brain-bug-hunt/references/report.md" with { type: "text" };
 import uxRedesignSkillMd from "../../templates/skills/brain-ux-redesign/SKILL.md" with { type: "text" };
@@ -249,6 +252,12 @@ export const BRAIN_VISUAL_QA_FILES: Record<string, string> = {
   "references/fix-loop.md": visualQaFixLoop,
 };
 
+export const BRAIN_UNSLOP_UI_FILES: Record<string, string> = {
+  "SKILL.md": unslopUiSkillMd,
+  "references/catalog.md": unslopUiCatalog,
+  "references/measure.md": unslopUiMeasure,
+};
+
 export const BRAIN_BUG_HUNT_FILES: Record<string, string> = {
   "SKILL.md": bugHuntSkillMd,
   "references/report.md": bugHuntReport,
@@ -274,6 +283,7 @@ export const SKILL_MANIFESTS: Record<string, Record<string, string>> = {
   "brain-okf": BRAIN_OKF_FILES,
   "brain-record": BRAIN_RECORD_FILES,
   "brain-style": BRAIN_STYLE_FILES,
+  "brain-unslop-ui": BRAIN_UNSLOP_UI_FILES,
   "brain-ux-redesign": BRAIN_UX_REDESIGN_FILES,
   "brain-visual-qa": BRAIN_VISUAL_QA_FILES,
   "brain-worktree": BRAIN_WORKTREE_FILES,

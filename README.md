@@ -222,10 +222,11 @@ These five are thin wrappers over the CLI. **project-brain does not install them
 | `/brain-record` | *(none — host skill)* | Record the flow a branch touches as video evidence for a PR or ticket |
 | `/brain-worktree` | *(none — host skill)* | Give an isolated worktree its own index (seeded from the main checkout) and its own leased port |
 | `brain-style` | *(none — host skill)* | Keep written code declarative: a comment only where it says something the code cannot |
+| `brain-unslop-ui` | *(none — host skill)* | Keep an interface from looking AI-generated: anchor the design before building, then 80 checks (decoration, words, hierarchy, alignment, behavior) and a page probe that measures edges, gaps, corners and font sizes. Rows 1-50 are adapted from [unslop-ui](https://github.com/una/unslop-ui) (MIT) |
 
 Unlike the `/brain-*` commands above, these have no CLI equivalent. They are **host skills**: the logic lives in `SKILL.md` and runs inside the assistant, which calls project-brain's MCP tools to do the work. That is what lets `brain-audit` answer "is this export dead?" with `find_callers` instead of guessing from a grep, and what lets `brain-okf` verify an anchor with `find_symbol` before writing it.
 
-`brain-style` is the one that carries no command. It is a standing rule about written code rather than a task to invoke, and it claims precedence over the comment density an agent would otherwise copy from the files around it — leave it unticked at setup if your codebase wants that density kept.
+`brain-style` and `brain-unslop-ui` carry no command. They are standing rules rather than tasks to invoke, and the [coding rules guard](#coding-rules-guard) hands them to an agent when it edits a file they cover; you can still ask for an "unslop" pass on existing screens. `brain-style` claims precedence over the comment density an agent would otherwise copy from the files around it — leave it unticked at setup if your codebase wants that density kept.
 
 `project-brain setup` installs them into each registered tool's global skills directory (`~/.claude/skills/`, `~/.codex/skills/`, or the shared `~/.agents/skills/`). Opt out with `project-brain setup --no-skills` (`--no-brain-audit` still works as an alias).
 
@@ -597,13 +598,13 @@ Add `--routing-hook-strict` for enforcement: a `PreToolUse` hook that blocks a s
 
 #### Coding rules guard
 
-A `PreToolUse` hook on `Edit`, `Write` and `MultiEdit` that hands an agent the installed `brain-style` skill the first time it edits a code file, so the rules arrive when code is written rather than when a prompt is typed. It reaches sub-agents too: Claude Code fires `PreToolUse` inside them, and the hook keys its once-only memory by session and agent. It is selected by default in `setup` because it is local and warn-only: it exits 0 and adds the rules as `additionalContext`, and fails open on anything it cannot read.
+A `PreToolUse` hook on `Edit`, `Write` and `MultiEdit` that hands an agent the installed `brain-style` skill the first time it edits a code file, and `brain-unslop-ui` the first time it edits an interface file, so the rules arrive when code is written rather than when a prompt is typed. It reaches sub-agents too: Claude Code fires `PreToolUse` inside them, and the hook keys its once-only memory by session and agent. It is selected by default in `setup` because it is local and warn-only: it exits 0 and adds the rules as `additionalContext`, and fails open on anything it cannot read.
 
 ```bash
 project-brain setup --with=hooks:style-guard    # already on in a plain `setup`
 ```
 
-**Which skills apply.** A table maps file extensions to skills (code files to `brain-style`; prose, data and config files to nothing). Only a file the table cannot classify, and only when a TypeSafe token exists, goes to Jev, which sees the file path alone and answers per skill whether it applies; without a token the hook stays silent for those files. The rules text is read from `~/.claude/skills/<skill>/SKILL.md`, so editing the installed skill changes what is injected; if the skill is not installed the hook says nothing.
+**Which skills apply.** A table maps files to skills: code files to `brain-style`; components, templates, stylesheets and native screens (`HomeView.swift`, `LoginScreen.kt`, `home_page.dart`) to `brain-unslop-ui`, except test files; prose, data and config files to nothing. A `.tsx` file gets both, a `.css` file only the second. Only a file the table cannot classify, and only when a TypeSafe token exists, goes to Jev, which sees the file path alone and answers per skill whether it applies; without a token the hook stays silent for those files. The rules text is read from `~/.claude/skills/<skill>/SKILL.md`, so editing the installed skill changes what is injected; if the skill is not installed the hook says nothing.
 
 **Opt out.** Deselect `hooks:style-guard` in `setup`.
 

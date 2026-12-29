@@ -17,7 +17,7 @@ metadata:
 
 ## Activation Contract
 
-Use when a live or local UI must be judged on how it looks and feels, and the findings should be fixed. Report-only: use `brain-bug-hunt`. Task flows, navigation, error recovery and what goes where on a screen: `brain-ux-redesign`. Whole-product MVP verdict: `mvp-ui-review`. Building new UI: `impeccable`.
+Use when a live or local UI must be judged on how it looks and feels, and the findings should be fixed. Report-only: use `brain-bug-hunt`. Task flows, navigation, error recovery and what goes where on a screen: `brain-ux-redesign`. Whole-product MVP verdict: `mvp-ui-review`. Building new UI: `impeccable`. Only removing the AI look, without a score: `brain-unslop-ui`.
 
 ## Hard Rules
 
