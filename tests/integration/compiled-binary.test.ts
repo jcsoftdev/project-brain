@@ -11,9 +11,10 @@
 // the binary with cwd OUTSIDE the repo (no node_modules) — the only way to catch the gap.
 import { test, expect, beforeAll, afterAll } from "bun:test";
 import { tmpdir } from "node:os";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { isReleaseTarget, lanceAddonFor, LANCEDB_VERSION } from "../../src/store/lancedb-addon.js";
 
 const REPO = resolve(import.meta.dir, "../..");
 let work: string;
@@ -153,3 +154,30 @@ test("compiled binary embeds every brain-audit skill template and installs them 
   expect(run.status).toBe(0);
   expect(run.stdout).toContain("SKILL_OK");
 });
+
+test("release binary carries no LanceDB library: says so without it, works with the installed one", () => {
+  const harness = join(work, "store-harness.ts");
+  const storeBin = join(work, "store-bin");
+  writeFileSync(harness, `import { execute } from "${REPO}/src/commands/store-selftest.js";\nawait execute();\n`);
+  const build = spawnSync("bun", ["build", harness, "--compile", "--external", "@lancedb/lancedb-*", "--outfile", storeBin], {
+    cwd: REPO,
+    encoding: "utf8",
+  });
+  expect(build.status, build.stderr).toBe(0);
+
+  const home = mkdtempSync(join(work, "home-"));
+  const run = () => spawnSync(storeBin, [], { cwd: home, encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home } });
+  const target = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+  if (!isReleaseTarget(target)) throw new Error(`no release target for ${target}`);
+  const { packageName } = lanceAddonFor(target);
+
+  const alone = run();
+  expect(alone.status).not.toBe(0);
+  expect(alone.stderr).toContain(`library (${packageName}) is missing`);
+
+  mkdirSync(join(home, ".project-brain", "native"), { recursive: true });
+  symlinkSync(join(REPO, "node_modules", packageName), join(home, ".project-brain", "native", `${packageName.split("/")[1]}-${LANCEDB_VERSION}`), "junction");
+  const installed = run();
+  expect(installed.stdout, installed.stderr).toContain("STORE_OK 4");
+  expect(installed.status).toBe(0);
+}, 120_000);

@@ -97,32 +97,22 @@ jobs:
           - os: macos-latest
             target: darwin-arm64
             bun_target: bun-darwin-arm64
-            node_os: darwin
-            node_cpu: arm64
             ext: ""
           - os: ubuntu-latest
             target: linux-x64
             bun_target: bun-linux-x64
-            node_os: linux
-            node_cpu: x64
             ext: ""
           - os: ubuntu-24.04-arm
             target: linux-arm64
             bun_target: bun-linux-arm64
-            node_os: linux
-            node_cpu: arm64
             ext: ""
           - os: windows-latest
             target: windows-x64
             bun_target: bun-windows-x64
-            node_os: win32
-            node_cpu: x64
             ext: ".exe"
           - os: windows-11-arm
             target: windows-arm64
             bun_target: bun-windows-arm64
-            node_os: win32
-            node_cpu: arm64
             ext: ".exe"
 
     steps:
@@ -160,17 +150,13 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      - name: Drop the unusable musl LanceDB build
-        if: startsWith(matrix.target, 'linux-')
-        run: rm -rf node_modules/@lancedb/lancedb-linux-*-musl
-
       - name: Build binary
         # worker.ts is passed as a SECOND entrypoint so `--compile` bundles the
         # worker-pool parser's FULL module graph (wasm.ts, extract.ts,
         # languages.ts) AND its nested `{ type: "file" }` WASM assets into the
         # binary. Without it the pool path (src/parser/pool.ts) spawns workers
         # that cannot resolve their own imports, silently yielding zero symbols.
-        run: bun build ./src/cli.ts ./src/parser/worker.ts --compile --splitting --target=${{ matrix.bun_target }} --outfile dist/project-brain-${{ matrix.target }}
+        run: bun build ./src/cli.ts ./src/parser/worker.ts --compile --splitting --external '@lancedb/lancedb-*' --target=${{ matrix.bun_target }} --outfile dist/project-brain-${{ matrix.target }}
 
       - name: Report binary size
         # Informational only, never fails the build: the pdf/docx/xlsx
@@ -272,28 +258,52 @@ jobs:
             exit 1
           fi
 
-          for LOAD in first cached; do
-            set +e
-            SOUT="$("$BIN" __store-selftest 2>&1)"
-            SSTATUS=$?
-            set -e
-            echo "store_exit=$SSTATUS ($LOAD load)"
-            echo "$SOUT"
-            if [ "$SSTATUS" -ne 0 ] || ! echo "$SOUT" | grep -Eq 'STORE_OK 4'; then
-              echo "::error::native binary smoke did NOT emit STORE_OK 4 on the $LOAD load — LanceDB is dead in this binary"
-              exit 1
-            fi
-          done
-          if ! ls "$HOME"/.project-brain/native/lancedb.*.node; then
-            echo "::error::the LanceDB library was not cached — the binary embeds none or more than one"
+          set +e
+          SOUT="$("$BIN" __store-selftest 2>&1)"
+          SSTATUS=$?
+          set -e
+          echo "store_exit=$SSTATUS"
+          echo "$SOUT"
+          if [ "$SSTATUS" -ne 0 ] || ! echo "$SOUT" | grep -Eq 'STORE_OK 4'; then
+            echo "::error::native binary smoke did NOT emit STORE_OK 4 — LanceDB does not load next to this binary"
             exit 1
           fi
+
+          ALONE="$(mktemp -d)"
+          cp "$BIN" "$ALONE/"
+          set +e
+          AOUT="$("$ALONE/$(basename "$BIN")" __store-selftest 2>&1)"
+          ASTATUS=$?
+          set -e
+          rm -rf "$ALONE" || true
+          echo "alone_exit=$ASTATUS"
+          echo "$AOUT"
+          if [ "$ASTATUS" -eq 0 ] || ! echo "$AOUT" | grep -q 'library (@lancedb/lancedb-.*) is missing'; then
+            echo "::error::a binary without the LanceDB package must say it is missing — it embeds the library again, or fails some other way"
+            exit 1
+          fi
+
+      - name: Pack release archive
+        shell: bash
+        run: |
+          bun scripts/lancedb-tarball.ts "${{ matrix.target }}" > dist/lancedb.txt
+          cat dist/lancedb.txt
+          cd dist
+          BIN="project-brain-${{ matrix.target }}${{ matrix.ext }}"
+          if [ -n "${{ matrix.ext }}" ]; then
+            7z a -tzip -mx=9 "project-brain-${{ matrix.target }}.zip" "$BIN" lancedb.txt
+          else
+            tar -cf - "$BIN" lancedb.txt | gzip -9 > "$BIN.tar.gz"
+          fi
+          ls -l
 
       - name: Upload binary to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/project-brain-${{ matrix.target }}*
+          files: |
+            dist/project-brain-${{ matrix.target }}.tar.gz
+            dist/project-brain-${{ matrix.target }}.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -306,32 +316,7 @@ jobs:
           mkdir -p platform-pkg/bin
           cp "dist/project-brain-${{ matrix.target }}${{ matrix.ext }}" "platform-pkg/bin/project-brain-native${{ matrix.ext }}"
           chmod +x "platform-pkg/bin/project-brain-native${{ matrix.ext }}" || true
-          node -e "
-            const fs = require('fs');
-            // `repository` is REQUIRED, not metadata. Publishing over OIDC attaches a
-            // sigstore provenance attestation naming this repo, and npm rejects the
-            // upload with 422 when package.json does not agree with it:
-            //   Error verifying sigstore provenance bundle: Failed to validate
-            //   repository information: package.json: "repository.url" is "",
-            //   expected to match "https://github.com/jcsoftdev/project-brain"
-            // The main package always had one, which is why only the generated
-            // platform packages failed — and why the failure only appeared once the
-            // token flow was replaced by trusted publishing.
-            //
-            // Derived from the GitHub context rather than hardcoded, so a fork or a
-            // rename cannot silently reintroduce the mismatch.
-            const pkg = {
-              name: 'project-brain-${{ matrix.target }}',
-              version: process.env.VERSION,
-              description: '${{ matrix.target }} binary for project-brain',
-              repository: { type: 'git', url: 'git+' + process.env.REPO_URL + '.git' },
-              os: ['${{ matrix.node_os }}'],
-              cpu: ['${{ matrix.node_cpu }}'],
-              license: 'MIT',
-              files: ['bin']
-            };
-            fs.writeFileSync('platform-pkg/package.json', JSON.stringify(pkg, null, 2));
-          "
+          bun scripts/platform-package.ts "${{ matrix.target }}" "${VERSION}" "${REPO_URL}" > platform-pkg/package.json
           cd platform-pkg
           if npm view "project-brain-${{ matrix.target }}@${VERSION}" version 2>/dev/null; then
             echo "project-brain-${{ matrix.target }}@${VERSION} already published, skipping."
@@ -373,7 +358,7 @@ jobs:
         with:
           files: |
             dist/packages/project-brain.rb
-            dist/packages/project-brain.json
+            dist/packages/*.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -458,7 +443,7 @@ jobs:
           fi
           npm --version
 
-      - name: Sync optionalDependencies version
+      - name: Pin platform packages and drop the bundled dependencies
         shell: bash
         run: |
           VERSION="${{ github.ref_name }}"
@@ -469,6 +454,7 @@ jobs:
             for (const k of Object.keys(pkg.optionalDependencies || {})) {
               pkg.optionalDependencies[k] = process.env.VERSION;
             }
+            delete pkg.dependencies;
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
         env:

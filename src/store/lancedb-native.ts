@@ -2,9 +2,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { DATA_DIR } from "../constants.js";
+import { isCompiledEntry } from "../env/install-origin.js";
+import { installedAddonPath } from "./lancedb-addon.js";
 
 export const NATIVE_LIBRARY_ENV = "NAPI_RS_NATIVE_LIBRARY_PATH";
 const LANCE_ADDON = /^lancedb\..+\.node$/;
+const CACHED_COPY = /^lancedb\..+\.node(\.\d+\.tmp)?$/;
 const STALE_ADDON_MS = 24 * 60 * 60 * 1000;
 
 export interface EmbeddedAddon {
@@ -88,9 +91,9 @@ function markUsed(path: string, now: number): void {
   attempt(() => utimesSync(path, now / 1000, now / 1000));
 }
 
-function pruneStaleAddons(dir: string, keep: string, now: number): void {
+export function pruneStaleAddons(dir: string, keep: string | null, now: number): void {
   for (const name of safeReaddir(dir)) {
-    if (name === keep || name === verifiedRecord(keep) || name.endsWith(".verified")) continue;
+    if (name === keep || !CACHED_COPY.test(name)) continue;
     const path = join(dir, name);
     if (now - lastUsed(path) <= STALE_ADDON_MS) continue;
     removeQuietly(path);
@@ -118,17 +121,31 @@ function safeReaddir(dir: string): string[] {
   }
 }
 
-function embeddedLanceAddon(): EmbeddedAddon | null {
-  const candidates = (Bun.embeddedFiles as Array<Blob & { name?: string }>).filter((file) => LANCE_ADDON.test(file.name ?? ""));
-  const blob = candidates.length === 1 ? candidates[0] : undefined;
-  if (!blob?.name) return null;
-  const embeddedPath = join(dirname(Bun.main), blob.name);
-  return { name: blob.name, size: blob.size, read: () => readFileSync(embeddedPath) };
+function embeddedLanceAddons(): EmbeddedAddon[] {
+  return (Bun.embeddedFiles as Array<Blob & { name?: string }>).flatMap(({ name, size }) => {
+    if (!name || !LANCE_ADDON.test(name)) return [];
+    const embeddedPath = join(dirname(Bun.main), name);
+    return [{ name, size, read: () => readFileSync(embeddedPath) }];
+  });
 }
 
-export function useCachedLanceAddon(env: NodeJS.ProcessEnv = process.env): () => void {
-  const addon = embeddedLanceAddon();
-  const path = addon && cachedAddonPath(addon, { dir: join(DATA_DIR, "native") });
+function separateAddonPath(cacheDir: string): string {
+  const { execPath, platform, arch } = process;
+  const path = installedAddonPath({ execPath, platform, arch, dataDir: DATA_DIR });
+  pruneStaleAddons(cacheDir, null, Date.now());
+  return path;
+}
+
+function lanceAddonPath(): string | null {
+  if (!isCompiledEntry(Bun.main)) return null;
+  const cacheDir = join(DATA_DIR, "native");
+  const embedded = embeddedLanceAddons();
+  if (embedded.length === 0) return separateAddonPath(cacheDir);
+  return embedded.length === 1 ? cachedAddonPath(embedded[0]!, { dir: cacheDir }) : null;
+}
+
+export function useLanceAddon(env: NodeJS.ProcessEnv = process.env): () => void {
+  const path = lanceAddonPath();
   if (!path) return () => {};
   const previous = env[NATIVE_LIBRARY_ENV];
   env[NATIVE_LIBRARY_ENV] = path;
@@ -138,4 +155,4 @@ export function useCachedLanceAddon(env: NodeJS.ProcessEnv = process.env): () =>
   };
 }
 
-export const restoreNativeLibraryEnv = useCachedLanceAddon();
+export const restoreNativeLibraryEnv = useLanceAddon();

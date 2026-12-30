@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cachedAddonPath, type EmbeddedAddon } from "../../src/store/lancedb-native.js";
+import { cachedAddonPath, pruneStaleAddons, type EmbeddedAddon } from "../../src/store/lancedb-native.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const load = () => ({});
@@ -64,6 +64,21 @@ describe("cachedAddonPath: the LanceDB addon a compiled binary loads from a path
       "lancedb.x-reused.node.verified",
     ]);
     expect(statSync(join(dir, "lancedb.x-reused.node.verified")).mtimeMs).toBeCloseTo(now - 1000, -3);
+  });
+
+  it("removes the copies left by self-contained releases, never the install script's library folder", () => {
+    const now = Date.now();
+    cachedAddonPath(addon("lancedb.x-old.node", "old"), { dir, now: now - 2 * DAY_MS, load });
+    cachedAddonPath(addon("lancedb.x-running.node", "running"), { dir, now, load });
+    const library = join(dir, "..", "library");
+    mkdirSync(library);
+    symlinkSync(library, join(dir, "lancedb-0.37.1"), "junction");
+
+    pruneStaleAddons(dir, null, now + DAY_MS / 2);
+    expect(readdirSync(dir).sort()).toEqual(["lancedb-0.37.1", "lancedb.x-running.node", "lancedb.x-running.node.verified"]);
+
+    pruneStaleAddons(dir, null, now + 5 * DAY_MS);
+    expect(readdirSync(dir)).toEqual(["lancedb-0.37.1"]);
   });
 
   it("drops a cached addon that will not load, so the binary falls back to its own extraction", () => {

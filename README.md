@@ -35,7 +35,7 @@ That is the whole setup. The rest of this section explains what each step did an
 
 ### 1. Install
 
-Pick **one**. All three deliver the same self-contained binary — no Node, no Bun, nothing else at runtime:
+Pick **one**. All three deliver the same prebuilt binary and the LanceDB library it loads — no Node, no Bun, nothing else at runtime:
 
 ```bash
 brew install jcsoftdev/tap/project-brain                                                            # Homebrew
@@ -127,14 +127,22 @@ See [`okf`](#okf--knowledge-bundles-the-why-not-the-what).
 
 | | Needed for | Notes |
 |---|---|---|
-| *nothing* | running project-brain | Every channel ships a self-contained prebuilt binary with the runtime, WASM grammars and templates bundled in. No Bun, no Node — the `curl` installer does not even need one to *install* it. |
+| *nothing* | running project-brain | Every channel ships a prebuilt binary with the runtime, WASM grammars and templates bundled in, and installs the LanceDB library with it. No Bun, no Node — the `curl` installer does not even need one to *install* it. |
 | [Ollama](https://ollama.com) | semantic search only | `init` auto-pulls `qwen3-embedding:0.6b` (1024-dim, fast, code-capable), falling back to `nomic-embed-text` if it cannot. Pre-pull with `ollama pull qwen3-embedding:0.6b`. Everything structural works without it. |
 | [Bun](https://bun.sh) ≥ 1.5.0 | building from source only | Not needed for any install channel. |
 
 ## Install
 
 Every channel ships the same artifact: a `bun build --compile` binary with the
-runtime, WASM grammars and templates embedded. Nothing else is needed at runtime.
+runtime, WASM grammars and templates embedded, plus the LanceDB library as a
+package of its own. Nothing else is needed at runtime.
+
+LanceDB is more than half of the install and rarely changes, so it is downloaded
+once and again only when a release needs another version of it: Homebrew keeps it
+in its download cache (which it clears after about four months), npm and bun as `@lancedb/lancedb-<platform>`,
+the curl installer under `~/.project-brain/native/`. On an Apple Silicon Mac an
+upgrade downloads about 74 MB. If the library goes missing, every command that
+opens the index says so and lists where it looked; reinstalling fixes it.
 
 | Channel | Command | Platforms | Upgrade with |
 |---|---|---|---|
@@ -164,7 +172,9 @@ curl -fsSL https://raw.githubusercontent.com/jcsoftdev/project-brain/main/script
 
 The script verifies the downloaded binary actually runs on your machine before
 moving it onto your PATH, so a wrong-arch or truncated download fails at install
-time instead of at first use.
+time instead of at first use. It also checks the LanceDB download against the
+checksum shipped in the release, and skips that download when the version it
+needs is already there.
 
 ### Build it yourself
 
@@ -175,7 +185,7 @@ bun build ./src/cli.ts ./src/parser/worker.ts --compile --outfile project-brain
 ./project-brain --version
 ```
 
-`worker.ts` is a required second entrypoint — without it the parser's worker pool cannot resolve its own imports inside the compiled binary and silently extracts zero symbols.
+`worker.ts` is a required second entrypoint — without it the parser's worker pool cannot resolve its own imports inside the compiled binary and silently extracts zero symbols. Built this way the binary also embeds LanceDB (about 400 MB in all) and needs no other file; the release build leaves it out with `--external '@lancedb/lancedb-*'`.
 
 ### Keeping the host skills current
 
