@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { installedAddonPath, LANCEDB_VERSION, lanceAddonFor, RELEASE_TARGETS } from "../../src/store/lancedb-addon.js";
+import { installedAddonPath, LANCEDB_SCOOP_APP, LANCEDB_VERSION, lanceAddonFor, RELEASE_TARGETS } from "../../src/store/lancedb-addon.js";
 
 const ROOT = join(import.meta.dir, "../..");
 const HOST = { platform: "darwin", arch: "arm64" };
@@ -33,15 +33,12 @@ describe("installedAddonPath: where each install channel puts the LanceDB librar
 
   const locate = (execPath: string) => installedAddonPath({ ...HOST, execPath, dataDir });
 
-  it("Homebrew: follows the bin link into the keg and its libexec link to the library formula", () => {
+  it("Homebrew: follows the bin link into the keg, where the library sits in libexec", () => {
     const execPath = executable("Cellar", "project-brain", "1.0.0", "bin", "project-brain");
-    addonAt(join(root, "opt", "project-brain-lancedb", "libexec"));
-    const libexec = join(root, "Cellar", "project-brain", "1.0.0", "libexec");
-    mkdirSync(libexec);
-    symlinkSync(join(root, "opt", "project-brain-lancedb", "libexec"), join(libexec, "lancedb"));
+    const addon = addonAt(join(root, "Cellar", "project-brain", "1.0.0", "libexec", "lancedb"));
     mkdirSync(join(root, "bin"));
     symlinkSync(execPath, join(root, "bin", "project-brain"));
-    expect(locate(join(root, "bin", "project-brain"))).toBe(join(libexec, "lancedb", fileName));
+    expect(locate(join(root, "bin", "project-brain"))).toBe(addon);
   });
 
   it("npm and bun: finds the package hoisted beside the platform package", () => {
@@ -57,15 +54,15 @@ describe("installedAddonPath: where each install channel puts the LanceDB librar
     expect(locate(execPath)).toBe(nested);
   });
 
-  it("Scoop: finds the current version of the library app", () => {
+  it("Scoop: finds the library app of the same version", () => {
     const execPath = executable("apps", "project-brain", "1.0.0", "project-brain.exe");
-    const addon = addonAt(join(root, "apps", "project-brain-lancedb", "current"));
+    const addon = addonAt(join(root, "apps", LANCEDB_SCOOP_APP, LANCEDB_VERSION));
     expect(locate(execPath)).toBe(addon);
   });
 
   it("install script: finds the library kept under the data folder", () => {
     const execPath = executable("home", ".local", "bin", "project-brain");
-    const addon = addonAt(join(dataDir, "native", `lancedb-${LANCEDB_VERSION}`));
+    const addon = addonAt(join(dataDir, "native", `lancedb-darwin-arm64-${LANCEDB_VERSION}`));
     expect(locate(execPath)).toBe(addon);
   });
 

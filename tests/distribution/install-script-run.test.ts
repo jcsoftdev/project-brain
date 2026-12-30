@@ -32,8 +32,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 served="${server}/$(basename "$url")"
+[ ! -f "${root}/offline" ] || exit 6
+if [ "$head" = 1 ]; then
+  [ -f "$served" ] && echo 200 || echo 404
+  exit 0
+fi
 [ -f "$served" ] || exit 22
-[ "$head" = 1 ] && exit 0
 echo "$(basename "$url")" >> "${root}/downloads"
 cp "$served" "$out"
 `
@@ -55,7 +59,7 @@ cp "$served" "$out"
     mkdirSync(join(dir, "package"));
     writeFileSync(join(dir, "package", "package.json"), JSON.stringify({ version }));
     writeFileSync(join(dir, "package", "lancedb.linux-x64-gnu.node"), `library ${version}`);
-    const tarball = join(server, `lancedb-${version}.tgz`);
+    const tarball = join(server, `lancedb-linux-x64-gnu-${version}.tgz`);
     tar(tarball, dir, "package");
     return createHash("sha256").update(readFileSync(tarball)).digest("hex");
   }
@@ -63,7 +67,7 @@ cp "$served" "$out"
   function publishRelease(release: string, lancedb: string, sha256: string): void {
     const dir = mkdtempSync(join(root, "release-"));
     writeExecutable(join(dir, ASSET), `#!/bin/sh\necho ${release}\n`);
-    writeFileSync(join(dir, "lancedb.txt"), `${lancedb} https://registry.test/lancedb-${lancedb}.tgz ${sha256}\n`);
+    writeFileSync(join(dir, "lancedb.txt"), `${lancedb} https://registry.test/lancedb-linux-x64-gnu-${lancedb}.tgz ${sha256}\n`);
     tar(join(server, `${ASSET}.tar.gz`), dir, ASSET, "lancedb.txt");
   }
 
@@ -85,8 +89,8 @@ cp "$served" "$out"
     publishRelease("1.0.0", "0.37.1", sha256);
     const first = install();
     expect(first.stderr).toBe("");
-    expect(first.downloads).toEqual([`${ASSET}.tar.gz`, "lancedb-0.37.1.tgz"]);
-    expect(readFileSync(join(home, ".project-brain/native/lancedb-0.37.1/lancedb.linux-x64-gnu.node"), "utf8")).toBe("library 0.37.1");
+    expect(first.downloads).toEqual([`${ASSET}.tar.gz`, "lancedb-linux-x64-gnu-0.37.1.tgz"]);
+    expect(readFileSync(join(home, ".project-brain/native/lancedb-linux-x64-gnu-0.37.1/lancedb.linux-x64-gnu.node"), "utf8")).toBe("library 0.37.1");
 
     publishRelease("1.1.0", "0.37.1", sha256);
     const second = install();
@@ -99,7 +103,30 @@ cp "$served" "$out"
     install();
     publishRelease("1.1.0", "0.38.0", publishLibrary("0.38.0"));
     expect(install().status).toBe(0);
-    expect(native()).toEqual(["lancedb-0.38.0"]);
+    expect(native()).toEqual(["lancedb-linux-x64-gnu-0.38.0"]);
+  });
+
+  it("downloads the library again when its folder has lost the file", () => {
+    publishRelease("1.0.0", "0.37.1", publishLibrary("0.37.1"));
+    install();
+    const library = join(home, ".project-brain/native/lancedb-linux-x64-gnu-0.37.1/lancedb.linux-x64-gnu.node");
+    rmSync(library);
+    expect(install().status).toBe(0);
+    expect(existsSync(library)).toBe(true);
+  });
+
+  it("keeps the library of another platform that shares the home folder", () => {
+    mkdirSync(join(home, ".project-brain/native/lancedb-darwin-arm64-0.36.0"), { recursive: true });
+    publishRelease("1.0.0", "0.37.1", publishLibrary("0.37.1"));
+    expect(install().status).toBe(0);
+    expect(native().sort()).toEqual(["lancedb-darwin-arm64-0.36.0", "lancedb-linux-x64-gnu-0.37.1"]);
+  });
+
+  it("reports a network failure as one instead of looking for an older kind of release", () => {
+    writeFileSync(join(root, "offline"), "");
+    const run = install();
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("could not reach");
   });
 
   it("refuses a library that does not match its checksum and keeps the installed version", () => {
@@ -111,7 +138,7 @@ cp "$served" "$out"
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("does not match its checksum");
     expect(installedVersion()).toBe("1.0.0");
-    expect(native()).toEqual(["lancedb-0.37.1"]);
+    expect(native()).toEqual(["lancedb-linux-x64-gnu-0.37.1"]);
   });
 
   it("still installs a release from before the split, which has a bare binary and no archive", () => {

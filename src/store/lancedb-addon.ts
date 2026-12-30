@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 
 export const LANCEDB_VERSION: string = pkg.dependencies["@lancedb/lancedb"];
+export const LANCEDB_SCOOP_APP = `project-brain-lancedb-${LANCEDB_VERSION}`;
 
 const ADDON_BUILD_BY_TARGET = {
   "darwin-arm64": "darwin-arm64",
@@ -53,8 +54,8 @@ export function installedAddonPath(search: AddonSearch): string {
 function addonFolders(execPath: string, dataDir: string, packageName: string): string[] {
   const binDir = dirname(execPath);
   const homebrew = join(binDir, "..", "libexec", "lancedb");
-  const scoop = join(binDir, "..", "..", "project-brain-lancedb", "current");
-  const installScript = join(dataDir, "native", `lancedb-${LANCEDB_VERSION}`);
+  const scoop = join(binDir, "..", "..", LANCEDB_SCOOP_APP, LANCEDB_VERSION);
+  const installScript = join(dataDir, "native", `${packageName.split("/")[1]}-${LANCEDB_VERSION}`);
   const npm = ancestors(binDir).map((dir) => join(dir, "node_modules", packageName));
   return [homebrew, scoop, ...npm, installScript];
 }

@@ -1,13 +1,12 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { renderFormula, renderLancedbFormula, renderLancedbScoopManifest, renderScoopManifest } from "../../scripts/gen-packages.js";
+import { renderFormula, renderLancedbScoopManifest, renderScoopManifest } from "../../scripts/gen-packages.js";
 import { lancedbTarball, lockedIntegrity } from "../../scripts/lancedb-tarball.js";
 import { platformPackage } from "../../scripts/platform-package.js";
 import { LANCEDB_VERSION, lanceAddonFor, RELEASE_TARGETS } from "../../src/store/lancedb-addon.js";
 
 const ROOT = join(import.meta.dir, "../..");
-const LIBRARY_FORMULA = "jcsoftdev/tap/project-brain-lancedb";
 const byTarget = <T>(value: (target: string) => T) => ({
   "darwin-arm64": value("darwin-arm64"),
   "linux-x64": value("linux-x64"),
@@ -19,20 +18,24 @@ const tarballs = byTarget((target) => ({ version: "0.37.1", url: `https://regist
 const releaseYaml = () => readFile(join(ROOT, ".github/workflows/release.yml"), "utf8");
 
 describe("an upgrade downloads LanceDB only when its version changes", () => {
-  it("Homebrew: the library is a formula of its own that no release number reaches", () => {
-    const formula = renderFormula("9.9.9", sums);
-    expect(formula).toContain(`depends_on "${LIBRARY_FORMULA}"`);
-    expect(formula).toContain(`libexec.install_symlink Formula["${LIBRARY_FORMULA}"].opt_libexec => "lancedb"`);
+  it("Homebrew: the library is a resource whose URL, the key of its cache, no release number reaches", () => {
+    const formula = renderFormula("9.9.9", sums, tarballs);
     expect(formula).toContain("v9.9.9/project-brain-darwin-arm64.tar.gz");
-
-    const library = renderLancedbFormula(tarballs);
-    expect(library).toContain('version "0.37.1"');
-    expect(library).toContain('sha256 "lance-linux-arm64"');
-    expect(library).not.toContain("9.9.9");
+    expect(formula).toContain('(libexec/"lancedb").install resource("lancedb")');
+    const resources = [...formula.matchAll(/resource "lancedb" do\n\s+url "(.+)"\n\s+version "(.+)"\n\s+sha256 "(.+)"/g)];
+    expect(resources.map((match) => match.slice(1))).toEqual([
+      ["https://registry.test/darwin-arm64.tgz", "0.37.1", "lance-darwin-arm64"],
+      ["https://registry.test/linux-x64.tgz", "0.37.1", "lance-linux-x64"],
+      ["https://registry.test/linux-arm64.tgz", "0.37.1", "lance-linux-arm64"],
+    ]);
   });
 
-  it("Scoop: the library is a manifest of its own", () => {
-    expect(JSON.parse(renderScoopManifest("9.9.9", sums)).depends).toBe("project-brain-lancedb");
+  it("Homebrew: depends on no other formula of the tap, which Homebrew refuses until the user trusts it", () => {
+    expect(renderFormula("9.9.9", sums, tarballs)).not.toContain("depends_on");
+  });
+
+  it("Scoop: the library is an app named after its version, since Scoop does not update an installed dependency", () => {
+    expect(JSON.parse(renderScoopManifest("9.9.9", sums)).depends).toBe(`project-brain-lancedb-${LANCEDB_VERSION}`);
     const library = JSON.parse(renderLancedbScoopManifest(tarballs["windows-x64"]));
     expect(library.version).toBe("0.37.1");
     expect(library.architecture["64bit"]).toEqual({

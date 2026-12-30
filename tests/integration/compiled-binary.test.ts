@@ -176,7 +176,7 @@ test("release binary carries no LanceDB library: says so without it, works with 
   expect(alone.stderr).toContain(`library (${packageName}) is missing`);
 
   mkdirSync(join(home, ".project-brain", "native"), { recursive: true });
-  symlinkSync(join(REPO, "node_modules", packageName), join(home, ".project-brain", "native", `lancedb-${LANCEDB_VERSION}`), "junction");
+  symlinkSync(join(REPO, "node_modules", packageName), join(home, ".project-brain", "native", `${packageName.split("/")[1]}-${LANCEDB_VERSION}`), "junction");
   const installed = run();
   expect(installed.stdout, installed.stderr).toContain("STORE_OK 4");
   expect(installed.status).toBe(0);

@@ -84,14 +84,24 @@ sha256_of() {
 }
 
 is_published() {
-  curl -fsSLI -o /dev/null "$1" 2>/dev/null
+  status="$(curl -sSLI -o /dev/null -w '%{http_code}' "$1")" || die "could not reach $1"
+  case "$status" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *) die "unexpected HTTP status $status for $1" ;;
+  esac
+}
+
+holds_lancedb() {
+  set -- "$1/package.json" "$1"/lancedb.*.node
+  [ -f "$1" ] && [ -f "$2" ]
 }
 
 install_lancedb() {
   read -r lancedb_version lancedb_url lancedb_sha256 < "$TMP/lancedb.txt" \
     || die "the release archive does not say which LanceDB library it needs"
-  lancedb_dir="$NATIVE_DIR/lancedb-$lancedb_version"
-  if [ -f "$lancedb_dir/package.json" ]; then
+  lancedb_dir="$NATIVE_DIR/$(basename "$lancedb_url" .tgz)"
+  if holds_lancedb "$lancedb_dir"; then
     echo "  LanceDB $lancedb_version is already installed"
     return
   fi
@@ -109,7 +119,7 @@ install_lancedb() {
 }
 
 remove_other_lancedb_versions() {
-  for installed in "$NATIVE_DIR"/lancedb-*; do
+  for installed in "${lancedb_dir%"$lancedb_version"}"*; do
     if [ -d "$installed" ] && [ "$installed" != "$lancedb_dir" ]; then rm -rf "$installed"; fi
   done
 }

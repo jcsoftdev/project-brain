@@ -139,7 +139,7 @@ package of its own. Nothing else is needed at runtime.
 
 LanceDB is more than half of the install and rarely changes, so it is downloaded
 once and again only when a release needs another version of it: Homebrew keeps it
-as the `project-brain-lancedb` formula, npm and bun as `@lancedb/lancedb-<platform>`,
+in its download cache (which it clears after about four months), npm and bun as `@lancedb/lancedb-<platform>`,
 the curl installer under `~/.project-brain/native/`. On an Apple Silicon Mac an
 upgrade downloads about 74 MB. If the library goes missing, every command that
 opens the index says so and lists where it looked; reinstalling fixes it.
